@@ -1,6 +1,7 @@
 // vm backs up files to VaultMesh and restores them.
 //
-//	export VAULTMESH_NODE=http://127.0.0.1:7600 VAULTMESH_TOKEN=...
+//	export VAULTMESH_NODES=a=http://10.0.0.1:7600,b=http://10.0.0.2:7600,c=http://10.0.0.3:7600
+//	export VAULTMESH_TOKEN=...
 //	vm put ~/project          # prints the backup's id
 //	vm ls ID                  # its files
 //	vm get ID /tmp/restored   # restores into a new directory
@@ -19,34 +20,62 @@ import (
 	"github.com/Vasant18/vaultmesh/chunk"
 	"github.com/Vasant18/vaultmesh/client"
 	"github.com/Vasant18/vaultmesh/manifest"
+	"github.com/Vasant18/vaultmesh/place"
 )
 
-const usage = `usage: vm [-node URL] <command>
+const usage = `usage: vm [-nodes ID=URL,...] [-replicas R] [-writes W] <command>
 
   put PATH       back up a file or directory; prints the backup's id
   ls ID          list a backup's files
   get ID DEST    restore a backup into DEST, which must not exist
-  status         the node's counts and last scrub
+  status         every node's counts and last scrub
 
-The node comes from -node or VAULTMESH_NODE, the token from VAULTMESH_TOKEN.
+The nodes come from -nodes or VAULTMESH_NODES, the token from
+VAULTMESH_TOKEN. Each chunk is kept on R nodes (3, or all if fewer), and a
+write needs W of them (2, or R if less).
 `
 
 func main() {
-	url := flag.String("node", os.Getenv("VAULTMESH_NODE"), "the storage node")
+	nodes := flag.String("nodes", os.Getenv("VAULTMESH_NODES"), "the storage nodes, as id=url,...")
+	r := flag.Int("replicas", 3, "copies of each chunk")
+	w := flag.Int("writes", 2, "copies a write needs")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
-	if *url == "" || flag.NArg() == 0 {
+	if *nodes == "" || flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	n := client.NewNode(*url, os.Getenv("VAULTMESH_TOKEN"))
-	if err := run(context.Background(), n, flag.Arg(0), flag.Args()[1:]); err != nil {
+	err := func() error {
+		ms, err := members(*nodes)
+		if err != nil {
+			return err
+		}
+		c, err := client.NewCluster(ms, os.Getenv("VAULTMESH_TOKEN"), min(*r, len(ms)), min(*w, *r, len(ms)))
+		if err != nil {
+			return err
+		}
+		return run(context.Background(), c, flag.Arg(0), flag.Args()[1:])
+	}()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, clean("vm: "+err.Error()))
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, n *client.Node, cmd string, args []string) error {
+// members reads id=url,id=url.
+func members(s string) ([]place.Member, error) {
+	var ms []place.Member
+	for item := range strings.SplitSeq(s, ",") {
+		id, url, ok := strings.Cut(strings.TrimSpace(item), "=")
+		if !ok {
+			return nil, fmt.Errorf("node %q: want id=url", item)
+		}
+		ms = append(ms, place.Member{ID: id, URL: url})
+	}
+	return ms, place.Check(ms)
+}
+
+func run(ctx context.Context, n *client.Cluster, cmd string, args []string) error {
 	switch {
 	case cmd == "put" && len(args) == 1:
 		b, err := client.Put(ctx, n, args[0])
@@ -56,8 +85,8 @@ func run(ctx context.Context, n *client.Node, cmd string, args []string) error {
 		for _, s := range b.Skipped {
 			fmt.Fprintln(os.Stderr, clean("skipped (not a file or directory): "+s))
 		}
-		fmt.Printf("%d files, %d bytes in %d chunks (%d distinct); sent %d chunks, %d bytes\n",
-			b.Files, b.Bytes, b.Chunks, b.Unique, b.Sent, b.SentSize)
+		fmt.Printf("%d files, %d bytes in %d chunks (%d distinct); sent %d chunks, %d bytes, each to %d nodes (%d needed)\n",
+			b.Files, b.Bytes, b.Chunks, b.Unique, b.Sent, b.SentSize, n.Replicas(), n.Writes())
 		fmt.Println(b.ID)
 	case cmd == "ls" && len(args) == 1:
 		id, err := chunk.ParseHash(args[0])
@@ -85,12 +114,8 @@ func run(ctx context.Context, n *client.Node, cmd string, args []string) error {
 		}
 		fmt.Println("restored into", args[1])
 	case cmd == "status" && len(args) == 0:
-		s, err := n.Status(ctx)
-		if err != nil {
-			return err
-		}
-		out, _ := json.MarshalIndent(s, "", "  ")
-		fmt.Println(string(out))
+		out, _ := json.MarshalIndent(n.Status(ctx), "", "  ")
+		fmt.Println(string(out)) // JSON escapes control characters
 	default:
 		return fmt.Errorf("unknown command or arguments: %s", strings.Join(append([]string{cmd}, args...), " "))
 	}

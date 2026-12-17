@@ -1,0 +1,74 @@
+# Running VaultMesh's tests and scripts
+
+Everything runs offline, on one machine, with Go 1.27. Nothing needs a
+network beyond loopback.
+
+## Ports
+
+| What | Ports | Lives |
+|---|---|---|
+| `go test ./...` | random free loopback ports (Go's `httptest`) | inside the test process, for each test only |
+| `scripts/e2e.sh` | `127.0.0.1:17600`, one node | until the script ends |
+| `scripts/cluster.sh` | `127.0.0.1:17611` to `17615`, five nodes | until the script ends |
+| `vmnode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
+
+Before a script, check its ports are free:
+
+```
+lsof -nP -iTCP:17600 -sTCP:LISTEN
+for p in 17611 17612 17613 17614 17615; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
+```
+
+Both scripts kill their nodes and delete their temporary directory when
+they end, pass or fail. If one is killed itself, stop what it left with
+`pkill -f "vmnode -dir /tmp/"`.
+
+## Unit and integration tests
+
+```
+go test ./...          # about 30 s
+go test -race ./...    # slower; use before committing
+```
+
+The client tests run real storage nodes in the test process, five at a
+time for the cluster tests, and take them down, hang them and damage their
+chunks.
+
+## One node, the real binaries
+
+```
+scripts/e2e.sh DIR
+```
+
+Backs up `DIR`, restores it and compares with `diff -r`, backs it up again
+and expects nothing sent, then damages a chunk on disk and expects the
+restore to refuse it by name and the node to quarantine it. `DIR` is only
+read. Any source tree works; a few tens of MB is plenty.
+
+## Five nodes, killed with `kill -9`
+
+```
+scripts/cluster.sh DIR
+```
+
+Backs up `DIR` with three copies of each chunk, and checks there are
+exactly three. Kills nodes 2 and 4 and restores; brings them back, kills 1
+and 5, restores again. Writes a new backup with three nodes down, then
+restores it once they are back. Finally, with one node left, a backup must
+be refused.
+
+## Trying it by hand
+
+```
+go build ./cmd/vm ./cmd/vmnode
+export VAULTMESH_TOKEN=$(openssl rand -hex 16)
+./vmnode -dir /tmp/vm-a -listen 127.0.0.1:7600 &
+export VAULTMESH_NODES=a=http://127.0.0.1:7600
+./vm put DIR             # prints the backup's id
+./vm get ID /tmp/restored
+./vm status
+kill %1                  # stop the node
+```
+
+The node's chunks stay in `/tmp/vm-a` until you delete it. Several nodes
+need a `-dir` and a `-listen` each, and all of them in `VAULTMESH_NODES`.

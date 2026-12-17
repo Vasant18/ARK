@@ -7,7 +7,7 @@ SRC=${1:?usage: scripts/e2e.sh DIR}
 work=$(mktemp -d)
 trap 'kill $pid 2>/dev/null || true; chmod -R u+w "$work"; rm -rf "$work"' EXIT
 go build -o "$work/bin/" ./cmd/...
-export VAULTMESH_TOKEN=e2e-token-0123456789 VAULTMESH_NODE=http://127.0.0.1:17600
+export VAULTMESH_TOKEN=e2e-token-0123456789 VAULTMESH_NODES=n1=http://127.0.0.1:17600
 "$work/bin/vmnode" -dir "$work/node" -listen 127.0.0.1:17600 2>"$work/node.log" &
 pid=$!
 for _ in $(seq 50); do "$work/bin/vm" status >/dev/null 2>&1 && break; sleep 0.1; done
