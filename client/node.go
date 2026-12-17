@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Vasant18/vaultmesh/chunk"
 	"github.com/Vasant18/vaultmesh/node"
@@ -61,7 +62,18 @@ func (n *Node) failure(resp *http.Response) error {
 	if json.Unmarshal(b, &e) != nil || e.Error == "" {
 		e.Error = strings.TrimSpace(string(b))
 	}
-	return fmt.Errorf("node %s: %s: %s", n.URL, resp.Status, e.Error)
+	return fmt.Errorf("node %s: %s: %s", n.URL, resp.Status, printable(e.Error))
+}
+
+// printable keeps what a node says from carrying control characters into
+// whoever prints the error.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // Has reports whether the node holds a copy of h.

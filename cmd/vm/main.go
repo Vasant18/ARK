@@ -41,7 +41,7 @@ func main() {
 	}
 	n := client.NewNode(*url, os.Getenv("VAULTMESH_TOKEN"))
 	if err := run(context.Background(), n, flag.Arg(0), flag.Args()[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "vm:", err)
+		fmt.Fprintln(os.Stderr, clean("vm: "+err.Error()))
 		os.Exit(1)
 	}
 }

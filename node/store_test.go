@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Vasant18/vaultmesh/chunk"
 )
@@ -205,5 +206,21 @@ func TestScrubFindsRot(t *testing.T) {
 	}
 	if bad, _ := s.Scrub(context.Background(), 0); len(bad) != 0 {
 		t.Fatalf("a second scrub found %v", bad)
+	}
+}
+
+// Pacing holds well past the 9 GB where done×1e9 would overflow.
+func TestScrubPacingHoldsForBigStores(t *testing.T) {
+	for _, c := range []struct {
+		done, rate int64
+		want       time.Duration
+	}{
+		{50 << 20, 50 << 20, time.Second},
+		{20 << 30, 50 << 20, 409600 * time.Millisecond},
+		{8 << 40, 100 << 20, 83886080 * time.Millisecond},
+	} {
+		if got := pace(c.done, c.rate); got < c.want-time.Millisecond || got > c.want+time.Millisecond {
+			t.Errorf("pace(%d, %d) = %v, want %v", c.done, c.rate, got, c.want)
+		}
 	}
 }

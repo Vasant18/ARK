@@ -260,7 +260,7 @@ func (s *Store) Scrub(ctx context.Context, rate int64) ([]chunk.Hash, error) {
 		}
 		done += info.Size()
 		if rate > 0 {
-			if ahead := time.Duration(done*int64(time.Second)/rate) - time.Since(start); ahead > 0 {
+			if ahead := pace(done, rate) - time.Since(start); ahead > 0 {
 				select {
 				case <-time.After(ahead):
 				case <-ctx.Done():
@@ -270,6 +270,12 @@ func (s *Store) Scrub(ctx context.Context, rate int64) ([]chunk.Hash, error) {
 		return true
 	})
 	return bad, errors.Join(err, werr)
+}
+
+// pace is how long reading done bytes should take at rate bytes a second.
+// In floating point: done times a second in nanoseconds overflows past 9 GB.
+func pace(done, rate int64) time.Duration {
+	return time.Duration(float64(done) / float64(rate) * float64(time.Second))
 }
 
 func syncDir(dir string) error {

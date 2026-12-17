@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 
 	"github.com/Vasant18/vaultmesh/chunk"
 	"github.com/Vasant18/vaultmesh/manifest"
@@ -46,30 +47,40 @@ func Put(ctx context.Context, cs Chunks, src string) (Backup, error) {
 	var entries []manifest.Entry
 	switch {
 	case info.Mode().IsRegular():
-		e, err := up.file(src, filepath.Base(src), info)
+		f, err := openRegular(os.OpenFile, src, info)
+		if err != nil {
+			return b, err
+		}
+		e, err := up.file(f, filepath.Base(src), info)
 		if err != nil {
 			return b, errors.Join(err, up.wait())
 		}
 		entries = append(entries, e)
 	case info.IsDir():
-		err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || p == src {
+		// Through os.Root, a directory swapped for a link mid-walk cannot
+		// take the backup outside src.
+		root, err := os.OpenRoot(src)
+		if err != nil {
+			return b, err
+		}
+		defer root.Close()
+		err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+			if err != nil || rel == "." {
 				return err
 			}
-			rel, err := filepath.Rel(src, p)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			info, err := d.Info()
+			info, err := root.Lstat(rel)
 			if err != nil {
 				return err
 			}
 			switch {
-			case d.IsDir():
+			case info.IsDir():
 				entries = append(entries, manifest.Entry{Path: rel, Kind: manifest.Dir, Mode: uint32(info.Mode().Perm())})
 			case info.Mode().IsRegular():
-				e, err := up.file(p, rel, info)
+				f, err := openRegular(root.OpenFile, rel, info)
+				if err != nil {
+					return fmt.Errorf("%s: %w", rel, err)
+				}
+				e, err := up.file(f, rel, info)
 				if err != nil {
 					return err
 				}
@@ -119,14 +130,28 @@ func newUploader(ctx context.Context, cs Chunks, b *Backup) *uploader {
 	return &uploader{ctx: ctx, cancel: cancel, cs: cs, b: b, slots: make(chan struct{}, Uploads), seen: map[chunk.Hash]bool{}}
 }
 
-func (u *uploader) file(p, rel string, info fs.FileInfo) (manifest.Entry, error) {
-	e := manifest.Entry{Path: rel, Kind: manifest.File, Mode: uint32(info.Mode().Perm())}
-	f, err := os.Open(p)
+// openRegular opens the file that was walked, and nothing else: not a link
+// put in its place since, nor a FIFO that would block the read.
+func openRegular(open func(string, int, fs.FileMode) (*os.File, error), name string, walked fs.FileInfo) (*os.File, error) {
+	f, err := open(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return e, err
+		return nil, err
 	}
+	info, err := f.Stat()
+	if err == nil && (!info.Mode().IsRegular() || !os.SameFile(info, walked)) {
+		err = errors.New("it changed while the backup ran")
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (u *uploader) file(f *os.File, rel string, info fs.FileInfo) (manifest.Entry, error) {
 	defer f.Close()
-	err = chunk.Split(f, func(c []byte) error {
+	e := manifest.Entry{Path: rel, Kind: manifest.File, Mode: uint32(info.Mode().Perm())}
+	err := chunk.Split(f, func(c []byte) error {
 		h := chunk.Sum(c)
 		e.Chunks = append(e.Chunks, h)
 		e.Size += int64(len(c))

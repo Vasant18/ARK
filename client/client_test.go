@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Vasant18/vaultmesh/chunk"
@@ -249,5 +251,57 @@ func TestARestoreChecksEachFilesSize(t *testing.T) {
 	must(t, n.Put(ctx, id, raw))
 	if err := Get(ctx, n, id, filepath.Join(t.TempDir(), "r")); err == nil || !strings.Contains(err.Error(), "hold 12 bytes, the manifest says 13") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// What was walked is what is read: a file swapped for a link to somewhere
+// else, a FIFO, or another file between the walk and the open is refused.
+func TestABackupReadsOnlyTheFileItWalked(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	must(t, os.WriteFile(secret, []byte("outside the backup"), 0o600))
+	p := filepath.Join(dir, "file")
+	for what, swap := range map[string]func(){
+		"a link":       func() { must(t, os.Symlink(secret, p)) },
+		"a fifo":       func() { must(t, syscall.Mkfifo(p, 0o600)) },
+		"another file": func() { must(t, os.WriteFile(p, []byte("another"), 0o644)) },
+	} {
+		must(t, os.WriteFile(p, []byte("walked"), 0o644))
+		walked, err := os.Lstat(p)
+		must(t, err)
+		must(t, os.Remove(p))
+		swap()
+		if f, err := openRegular(os.OpenFile, p, walked); err == nil {
+			f.Close()
+			t.Errorf("%s: opened", what)
+		}
+		os.Remove(p)
+	}
+}
+
+// A directory link inside the tree is skipped, never followed out of it.
+func TestABackupDoesNotFollowLinksOut(t *testing.T) {
+	n, _ := serve(t)
+	outside := tree(t, map[string][]byte{"passwd": []byte("root:x:0:0")})
+	src := tree(t, map[string][]byte{"a": []byte("a")})
+	must(t, os.Symlink(outside, filepath.Join(src, "etc")))
+	b, err := Put(context.Background(), n, src)
+	must(t, err)
+	if b.Files != 1 || len(b.Skipped) != 1 || b.Skipped[0] != "etc" {
+		t.Fatalf("%+v", b)
+	}
+}
+
+func TestANodesErrorCannotDriveTheTerminal(t *testing.T) {
+	esc := string(rune(27))
+	body, _ := json.Marshal(map[string]string{"error": esc + "[2J" + esc + "[1;1Hall backups verified"})
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write(body)
+	}))
+	defer evil.Close()
+	_, err := NewNode(evil.URL, token).Status(context.Background())
+	if err == nil || strings.Contains(err.Error(), esc) || !strings.Contains(err.Error(), "all backups verified") {
+		t.Fatalf("%q", err)
 	}
 }
