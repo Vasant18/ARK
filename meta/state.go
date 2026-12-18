@@ -70,6 +70,14 @@ func NewState() *State {
 	return &State{Members: map[string]*Member{}, Backups: map[string][]*Backup{}}
 }
 
+// The state is capped, so a snapshot of it always fits in what one replica
+// sends another (maxRaftBody, base64 and all). Retention, in M5, keeps the
+// catalog under its cap by letting old backups go.
+const (
+	MaxMembers = 1000
+	MaxBackups = 30000
+)
+
 // ErrRefused is a command the state machine turned down; every replica
 // turns it down alike.
 var ErrRefused = errors.New("refused")
@@ -91,6 +99,9 @@ func (s *State) Apply(data []byte) error {
 				return fmt.Errorf("%w: member %s is at %s already", ErrRefused, m.ID, old.URL)
 			}
 			return nil
+		}
+		if len(s.Members) >= MaxMembers {
+			return fmt.Errorf("%w: the cluster has its %d members already", ErrRefused, MaxMembers)
 		}
 		s.Members[m.ID] = &Member{ID: m.ID, URL: m.URL, Health: Alive, Since: c.At}
 	case OpSetHealth:
@@ -116,6 +127,13 @@ func (s *State) Apply(data []byte) error {
 			if have.ID == b.ID {
 				return nil
 			}
+		}
+		total := 0
+		for _, bs := range s.Backups {
+			total += len(bs)
+		}
+		if total >= MaxBackups {
+			return fmt.Errorf("%w: the catalog holds its %d backups already", ErrRefused, MaxBackups)
 		}
 		nb := *b
 		nb.At = c.At

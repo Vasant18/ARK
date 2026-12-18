@@ -3,11 +3,14 @@ package meta
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/vaultmesh/raft"
 )
 
 var t0 = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
@@ -119,4 +122,36 @@ func TestASnapshotWithWhatApplyRefusesIsRefused(t *testing.T) {
 			t.Errorf("%s: restored", what)
 		}
 	}
+}
+
+// At its caps, with the longest names allowed, the state still makes a
+// snapshot a peer takes, sent as a Raft message.
+func TestAFullStateStillFitsInAMessage(t *testing.T) {
+	s := NewState()
+	for i := range MaxMembers {
+		if err := s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: fmt.Sprintf("%063d", i), URL: "http://" + strings.Repeat("h", 200) + fmt.Sprint(i)}})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range MaxBackups {
+		set := fmt.Sprintf("%0128d", i%50)
+		if err := s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Backup: &Backup{Set: set, ID: chunk.Sum(fmt.Append(nil, i)), Files: 1 << 30, Bytes: 1 << 62}})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Backup: &Backup{Set: "one more", ID: chunk.Sum([]byte("x"))}})); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a backup past the cap: %v", err)
+	}
+	if err := s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: "extra", URL: "http://x"}})); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a member past the cap: %v", err)
+	}
+	data, err := s.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := json.Marshal([]raft.Message{{Type: raft.MsgSnap, Snapshot: &raft.Snapshot{Index: 1 << 40, Term: 1 << 40, Data: data}}})
+	if len(msg) > 16<<20 {
+		t.Fatalf("a full state's snapshot is %d bytes as a message", len(msg))
+	}
+	t.Logf("a full state: %d bytes, %d as a message", len(data), len(msg))
 }

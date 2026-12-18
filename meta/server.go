@@ -77,9 +77,10 @@ type Server struct {
 	peers  map[uint64]*sender
 	broken atomic.Pointer[error]
 	det    *detector
-	// verifying holds a slot for each Raft batch being read before its
-	// signature can be checked.
-	verifying chan struct{}
+	// verifying holds, for each peer, the slots for its batches being read
+	// before their signatures can be checked: a forged claim in one peer's
+	// name cannot crowd out the others.
+	verifying map[uint64]chan struct{}
 
 	detectDone sync.WaitGroup
 
@@ -153,11 +154,12 @@ func Open(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, wal: wal, node: node, state: NewState(), in: make(chan raft.Message, 1024), ops: make(chan func()),
 		stop: make(chan struct{}), done: make(chan struct{}), peers: map[uint64]*sender{},
 		waiting: map[uint64]waiter{}, reads: map[uint64]pendingRead{},
-		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}, verifying: make(chan struct{}, 4)}
+		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}, verifying: map[uint64]chan struct{}{}}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for id, url := range cfg.Peers {
 		if id != cfg.ID {
-			s.peers[id] = newSender(url, cfg.ID, id, cfg.Key, client)
+			s.peers[id] = newSender(url, cfg.ID, id, cfg.Key, cfg.Token, client)
+			s.verifying[id] = make(chan struct{}, 2)
 		}
 	}
 	if err := s.ready(); err != nil {
@@ -397,16 +399,16 @@ func (s *Server) send(ms []raft.Message) {
 // message lost, so a peer too slow to keep up loses some, rather than
 // holding up the loop.
 type sender struct {
-	url      string
-	from, to uint64
-	key      ed25519.PrivateKey
-	http     *http.Client
-	ch       chan []raft.Message
-	done     chan struct{}
+	url, token string
+	from, to   uint64
+	key        ed25519.PrivateKey
+	http       *http.Client
+	ch         chan []raft.Message
+	done       chan struct{}
 }
 
-func newSender(url string, from, to uint64, key ed25519.PrivateKey, client *http.Client) *sender {
-	p := &sender{url: url, from: from, to: to, key: key, http: client, ch: make(chan []raft.Message, 256), done: make(chan struct{})}
+func newSender(url string, from, to uint64, key ed25519.PrivateKey, token string, client *http.Client) *sender {
+	p := &sender{url: url, token: token, from: from, to: to, key: key, http: client, ch: make(chan []raft.Message, 256), done: make(chan struct{})}
 	go p.run()
 	return p
 }
@@ -439,20 +441,49 @@ func (p *sender) run() {
 				break more
 			}
 		}
-		body, err := json.Marshal(batch)
-		if err != nil {
-			continue
-		}
-		req, err := http.NewRequest(http.MethodPost, p.url+"/v1/raft", bytes.NewReader(body))
-		if err != nil {
-			continue
-		}
-		req.Header.Set(raftHeader, sign(p.key, p.from, p.to, time.Now(), body))
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := p.http.Do(req); err == nil {
-			resp.Body.Close()
+		for _, body := range pack(batch, maxRaftBody) {
+			req, err := http.NewRequest(http.MethodPost, p.url+"/v1/raft", bytes.NewReader(body))
+			if err != nil {
+				continue
+			}
+			req.Header.Set("Authorization", "Bearer "+p.token)
+			req.Header.Set(raftHeader, sign(p.key, p.from, p.to, time.Now(), body))
+			req.Header.Set("Content-Type", "application/json")
+			if resp, err := p.http.Do(req); err == nil {
+				resp.Body.Close()
+			}
 		}
 	}
+}
+
+// pack encodes messages into bodies no larger than limit, as many to a
+// body as fit. A message too large for any body is dropped and logged:
+// the state's caps keep a snapshot from ever being one.
+func pack(ms []raft.Message, limit int) [][]byte {
+	var out [][]byte
+	body := []byte{'['}
+	for _, m := range ms {
+		b, err := json.Marshal(m)
+		if err != nil {
+			continue
+		}
+		if len(b)+2 > limit {
+			log.Printf("vaultmesh: a %s message of %d bytes is over the %d a peer takes; dropped", m.Type, len(b), limit)
+			continue
+		}
+		if len(body) > 1 && len(body)+len(b)+2 > limit {
+			out = append(out, append(body, ']'))
+			body = []byte{'['}
+		}
+		if len(body) > 1 {
+			body = append(body, ',')
+		}
+		body = append(body, b...)
+	}
+	if len(body) > 1 {
+		out = append(out, append(body, ']'))
+	}
+	return out
 }
 
 // authorized checks the cluster token, in constant time.

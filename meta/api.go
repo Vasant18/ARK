@@ -12,8 +12,8 @@ import (
 	"github.com/Vasant18/vaultmesh/raft"
 )
 
-// Handler serves the replica's HTTP API, behind the cluster token, except
-// for Raft's own traffic, which must be signed by the replica it is from:
+// Handler serves the replica's HTTP API, behind the cluster token. Raft's
+// own traffic must also be signed by the replica it is from:
 //
 //	POST /v1/raft             messages from the other replicas, signed
 //	POST /v1/meta/members     add a storage node: {"id", "url"}
@@ -37,10 +37,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/meta/health", s.health)
 	mux.HandleFunc("GET /v1/meta/status", s.statusOut)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/raft" {
-			mux.ServeHTTP(w, r)
-			return
-		}
 		if !authorized(r, s.cfg.Token) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="vaultmesh"`)
 			reply(w, http.StatusUnauthorized, map[string]string{"error": "a cluster token is needed"})
@@ -83,9 +79,13 @@ func timeout(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), 10*time.Second)
 }
 
-// maxRaftBody bounds a batch, snapshots included; unverified bodies read at
-// once are bounded by Server.verifying.
-const maxRaftBody = 16 << 20
+// maxRaftBody bounds a batch, snapshots included; senders split batches to
+// fit it, and the state's caps keep a snapshot well under it. Unverified
+// bodies read at once are bounded by Server.verifying, each by readWithin.
+const (
+	maxRaftBody = 16 << 20
+	readWithin  = 5 * time.Second
+)
 
 func (s *Server) raftIn(w http.ResponseWriter, r *http.Request) {
 	refuse := func() {
@@ -96,15 +96,19 @@ func (s *Server) raftIn(w http.ResponseWriter, r *http.Request) {
 		refuse()
 		return
 	}
+	slots := s.verifying[c.from]
 	select {
-	case s.verifying <- struct{}{}:
-		defer func() { <-s.verifying }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	case <-time.After(time.Second):
 		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "too many batches being checked"})
 		return
 	case <-r.Context().Done():
 		return
 	}
+	// A slow sender loses its slot: a real peer sends a batch in well under
+	// its own five-second timeout.
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(readWithin))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRaftBody))
 	if err != nil {
 		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})

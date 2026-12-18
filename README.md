@@ -96,9 +96,16 @@ vm members                                 # health, silence, what each last rep
   Ed25519 key and signs each batch over its sender, receiver, time and
   body. A replica takes a batch only if it verifies against the sender's
   public key, within a minute, and keeps only the messages that sender
-  sent, so a replica broken into speaks only as itself. The claim is
-  checked before the body is read, and at most four unverified bodies are
-  read at once. A restored snapshot is held to what `Apply` lets in.
+  sent, so a replica broken into speaks only as itself. Raft traffic
+  needs the cluster token as well, and its claim is checked before the
+  body is read. Each peer has two slots for bodies being read before
+  their signatures can be checked, so forged claims in one peer's name
+  crowd out only that peer, and a body has 5 s to arrive. A restored
+  snapshot is held to what `Apply` lets in.
+- **Sizes fit.** A sender splits its batches to fit the 16 MiB a peer
+  takes. The state is capped at 1,000 members and 30,000 backups, so even
+  a full state with the longest names allowed makes a 12 MB snapshot
+  message. Retention, in M5, keeps the catalog under its cap.
 - **Failure detection.** Every node sends the leader a heartbeat each
   second. When each was last heard stays in the leader's memory; only a
   change of health goes through Raft. A node turns suspect after 5 s of
