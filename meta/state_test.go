@@ -124,34 +124,69 @@ func TestASnapshotWithWhatApplyRefusesIsRefused(t *testing.T) {
 	}
 }
 
-// At its caps, with the longest names allowed, the state still makes a
-// snapshot a peer takes, sent as a Raft message.
+// However the names are chosen, even to escape six bytes for one, a full
+// state still makes a snapshot a peer takes as a Raft message: what runs
+// out first is the byte budget.
 func TestAFullStateStillFitsInAMessage(t *testing.T) {
 	s := NewState()
+	host := strings.Repeat("<", MaxURL-len("http://")-8)
 	for i := range MaxMembers {
-		if err := s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: fmt.Sprintf("%063d", i), URL: "http://" + strings.Repeat("h", 200) + fmt.Sprint(i)}})); err != nil {
-			t.Fatal(err)
+		err := s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: fmt.Sprintf("%063d", i), URL: fmt.Sprintf("http://%s%08d", host, i)}}))
+		if errors.Is(err, ErrRefused) {
+			break
 		}
+		must(t, err)
 	}
-	for i := range MaxBackups {
-		set := fmt.Sprintf("%0128d", i%50)
-		if err := s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Backup: &Backup{Set: set, ID: chunk.Sum(fmt.Append(nil, i)), Files: 1 << 30, Bytes: 1 << 62}})); err != nil {
-			t.Fatal(err)
+	set := strings.Repeat("<", 120)
+	refused := false
+	for i := range MaxBackups + 1 {
+		err := s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Backup: &Backup{Set: fmt.Sprintf("%s%08d", set, i%500), ID: chunk.Sum(fmt.Append(nil, i)), Files: 1 << 30, Bytes: 1 << 62}}))
+		if errors.Is(err, ErrRefused) {
+			refused = true
+			break
 		}
+		must(t, err)
 	}
-	if err := s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Backup: &Backup{Set: "one more", ID: chunk.Sum([]byte("x"))}})); !errors.Is(err, ErrRefused) {
-		t.Fatalf("a backup past the cap: %v", err)
-	}
-	if err := s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: "extra", URL: "http://x"}})); !errors.Is(err, ErrRefused) {
-		t.Fatalf("a member past the cap: %v", err)
+	if !refused {
+		t.Fatal("the catalog took more than it may hold")
 	}
 	data, err := s.Snapshot()
-	if err != nil {
-		t.Fatal(err)
+	must(t, err)
+	if int64(len(data)) > s.bytes {
+		t.Fatalf("the snapshot is %d bytes, past the %d counted", len(data), s.bytes)
 	}
-	msg, _ := json.Marshal([]raft.Message{{Type: raft.MsgSnap, Snapshot: &raft.Snapshot{Index: 1 << 40, Term: 1 << 40, Data: data}}})
-	if len(msg) > 16<<20 {
-		t.Fatalf("a full state's snapshot is %d bytes as a message", len(msg))
+	msg, _ := json.Marshal([]raft.Message{{Type: raft.MsgSnap, From: 1 << 60, To: 1 << 60, Term: 1 << 60, Snapshot: &raft.Snapshot{Index: 1 << 60, Term: 1 << 60, Data: data}}})
+	if len(msg) > maxRaftBody {
+		t.Fatalf("a full state's snapshot is %d bytes as a message, over %d", len(msg), maxRaftBody)
 	}
-	t.Logf("a full state: %d bytes, %d as a message", len(data), len(msg))
+	r, err := Restore(data)
+	must(t, err)
+	if r.bytes != s.bytes {
+		t.Fatalf("restored, the state counts %d bytes, not %d", r.bytes, s.bytes)
+	}
+	t.Logf("%d members, %d backups: a %d-byte snapshot, %d as a message", len(s.Members), len(s.BackupList("")), len(data), len(msg))
+}
+
+func TestMemberURLsAreChecked(t *testing.T) {
+	s := NewState()
+	for _, u := range []string{"ftp://a", "a", "http://", "http://" + strings.Repeat("a", MaxURL)} {
+		if err := s.Apply(cmd(t, Command{Op: OpAddMember, Member: &Member{ID: "n1", URL: u}})); !errors.Is(err, ErrRefused) {
+			t.Errorf("%q: %v", u, err)
+		}
+	}
+}
+
+// What a member is counted as is never less than it takes, at any health.
+func TestAMemberIsCountedAtItsLargest(t *testing.T) {
+	m := &Member{ID: "n1", URL: "http://a", Health: Alive, Since: t0}
+	n := memberBytes(m)
+	for _, h := range []Health{Alive, Suspect, Dead} {
+		c := *m
+		c.Health = h
+		b, _ := json.Marshal(&c)
+		k, _ := json.Marshal(c.ID)
+		if got := int64(len(b) + len(k) + 2); got > n {
+			t.Errorf("%s: takes %d, counted %d", h, got, n)
+		}
+	}
 }

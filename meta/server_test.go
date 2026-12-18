@@ -378,11 +378,17 @@ func refusedUnread(t *testing.T, addr, header string) int {
 func TestAnUnsignedBatchIsRefusedUnread(t *testing.T) {
 	c := newMetaCluster(t, 3, 0)
 	addr := c.rs[0].ts.Listener.Addr().String()
+	now := fmt.Sprint(time.Now().Unix())
+	fake := " 1048576 " + strings.Repeat("0", 64) + " " + strings.Repeat("A", 86) + "=="
+	stranger, _, _ := NewRaftKey()
 	for what, header := range map[string]string{
-		"none":        "",
-		"a stranger":  "99 " + fmt.Sprint(time.Now().Unix()) + " " + strings.Repeat("A", 86) + "==",
-		"from itself": "1 " + fmt.Sprint(time.Now().Unix()) + " " + strings.Repeat("A", 86) + "==",
-		"long ago":    "2 1 " + strings.Repeat("A", 86) + "==",
+		"none":             "",
+		"the old form":     "2 " + now + " " + strings.Repeat("A", 86) + "==",
+		"a stranger":       "99 " + now + fake,
+		"from itself":      "1 " + now + fake,
+		"long ago":         "2 1" + fake,
+		"a forged peer":    "2 " + now + fake,
+		"a stranger's key": sign(stranger, 2, 1, time.Now(), make([]byte, 100000000)),
 	} {
 		if got := refusedUnread(t, addr, header); got != http.StatusUnauthorized {
 			t.Errorf("%s: %d", what, got)
@@ -390,46 +396,60 @@ func TestAnUnsignedBatchIsRefusedUnread(t *testing.T) {
 	}
 }
 
-// stall opens a connection that claims a batch from replica from, signed
-// now, and sends two bytes of its body; it holds one of that peer's slots
-// until the body is cut off or the connection closed.
-func stall(t *testing.T, addr string, from uint64) net.Conn {
+// replay sends a header replica from really signed, as someone who caught
+// it on the wire could, with two bytes of the body it vouches for: it may
+// hold one of that peer's slots, but only until the read deadline.
+func replay(t *testing.T, addr string, key ed25519.PrivateKey, from, to uint64) net.Conn {
 	t.Helper()
+	body := make([]byte, 400<<10)
 	conn, err := net.Dial("tcp", addr)
 	must(t, err)
-	claim := fmt.Sprintf("%d %d %s==", from, time.Now().Unix(), strings.Repeat("A", 86))
-	fmt.Fprintf(conn, "POST /v1/raft HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n%s: %s\r\nContent-Length: 1000\r\n\r\n[{", token, raftHeader, claim)
+	fmt.Fprintf(conn, "POST /v1/raft HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n%s: %s\r\nContent-Length: %d\r\n\r\n[{",
+		token, raftHeader, sign(key, from, to, time.Now(), body), len(body))
 	return conn
 }
 
-// Slots are per peer: stalled batches claiming to be from replica 2 hold
-// its slots, and replica 3 still gets through. A stalled batch loses its
-// slot within the read deadline.
-func TestStalledBatchesCrowdOutOnlyTheirOwnPeer(t *testing.T) {
+// A claim must be signed to hold a slot. A replayed one holds only its own
+// peer's, and only until the read deadline: other peers get through.
+func TestOnlyASignedClaimHoldsASlotAndBriefly(t *testing.T) {
 	c := newMetaCluster(t, 3, 0)
 	victim := c.rs[0]
 	addr := victim.ts.Listener.Addr().String()
-	for range 4 {
-		defer stall(t, addr, 2).Close()
-	}
-	time.Sleep(200 * time.Millisecond)
-	body, _ := json.Marshal([]raft.Message{{Type: raft.MsgAppResp, From: 3, To: victim.id, Term: 1}})
 	start := time.Now()
-	if got := postRaft(t, victim, sign(c.rs[2].key, 3, victim.id, time.Now(), body), body, token); got != http.StatusNoContent || time.Since(start) > 900*time.Millisecond {
-		t.Fatalf("replica 3's batch, with replica 2's slots held: %d after %v", got, time.Since(start))
+	var held []net.Conn
+	for range 2 {
+		held = append(held, replay(t, addr, c.rs[1].key, 2, victim.id))
 	}
-	conn := stall(t, addr, 3)
-	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(readWithin + 3*time.Second))
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err == nil {
-		resp.Body.Close()
+	defer func() {
+		for _, c := range held {
+			c.Close()
+		}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	// Replica 3 is not held up by what holds replica 2's slots.
+	body, _ := json.Marshal([]raft.Message{{Type: raft.MsgAppResp, From: 3, To: victim.id, Term: 1}})
+	t3 := time.Now()
+	if got := postRaft(t, victim, sign(c.rs[2].key, 3, victim.id, time.Now(), body), body, token); got != http.StatusNoContent || time.Since(t3) > 900*time.Millisecond {
+		t.Fatalf("replica 3's batch, with replica 2's slots held: %d after %v", got, time.Since(t3))
 	}
-	if err == nil && resp.StatusCode == http.StatusNoContent {
-		t.Fatal("a stalled batch was taken")
+	// The replays lose their slots by the deadline, refused.
+	for _, conn := range held {
+		conn.SetReadDeadline(time.Now().Add(readWithin + 3*time.Second))
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err == nil {
+			resp.Body.Close()
+		}
+		if err == nil && resp.StatusCode == http.StatusNoContent {
+			t.Fatal("a replay that never finished was taken")
+		}
 	}
 	if took := time.Since(start); took > readWithin+2*time.Second {
-		t.Fatalf("a stalled batch held its slot %v", took)
+		t.Fatalf("replays held their slots %v", took)
+	}
+	// And then replica 2 gets through again.
+	body2, _ := json.Marshal([]raft.Message{{Type: raft.MsgAppResp, From: 2, To: victim.id, Term: 1}})
+	if got := postRaft(t, victim, sign(c.rs[1].key, 2, victim.id, time.Now(), body2), body2, token); got != http.StatusNoContent {
+		t.Fatalf("replica 2 after the replays: %d", got)
 	}
 }
 

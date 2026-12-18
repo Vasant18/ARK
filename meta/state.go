@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ const (
 type State struct {
 	Members map[string]*Member   `json:"members"`
 	Backups map[string][]*Backup `json:"backups"` // by set, oldest first
+	bytes   int64                // what the snapshot takes, at most
 }
 
 // NewState is an empty cluster.
@@ -71,11 +73,16 @@ func NewState() *State {
 }
 
 // The state is capped, so a snapshot of it always fits in what one replica
-// sends another (maxRaftBody, base64 and all). Retention, in M5, keeps the
-// catalog under its cap by letting old backups go.
+// sends another. Counts alone do not do it, since JSON can make one byte of
+// a name six, so the state also keeps a budget of the bytes its snapshot
+// takes: base64 makes them four thirds as many, and the message around them
+// gets 64 KiB. Retention, in M5, keeps the catalog under its caps by
+// letting old backups go.
 const (
-	MaxMembers = 1000
-	MaxBackups = 30000
+	MaxMembers    = 1000
+	MaxBackups    = 30000
+	MaxURL        = 512
+	maxStateBytes = (maxRaftBody - 64<<10) * 3 / 4
 )
 
 // ErrRefused is a command the state machine turned down; every replica
@@ -91,8 +98,8 @@ func (s *State) Apply(data []byte) error {
 	switch c.Op {
 	case OpAddMember:
 		m := c.Member
-		if m == nil || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil {
-			return fmt.Errorf("%w: a member needs an id of lowercase letters, digits and dashes, and a URL", ErrRefused)
+		if m == nil || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil || !validURL(m.URL) {
+			return fmt.Errorf("%w: a member needs an id of lowercase letters, digits and dashes, and an http URL of up to %d bytes", ErrRefused, MaxURL)
 		}
 		if old, ok := s.Members[m.ID]; ok {
 			if old.URL != m.URL {
@@ -100,10 +107,13 @@ func (s *State) Apply(data []byte) error {
 			}
 			return nil
 		}
-		if len(s.Members) >= MaxMembers {
-			return fmt.Errorf("%w: the cluster has its %d members already", ErrRefused, MaxMembers)
+		nm := &Member{ID: m.ID, URL: m.URL, Health: Alive, Since: c.At}
+		n := memberBytes(nm)
+		if len(s.Members) >= MaxMembers || s.bytes+n > maxStateBytes {
+			return fmt.Errorf("%w: the cluster has as many members as it can hold", ErrRefused)
 		}
-		s.Members[m.ID] = &Member{ID: m.ID, URL: m.URL, Health: Alive, Since: c.At}
+		s.Members[m.ID] = nm
+		s.bytes += n
 	case OpSetHealth:
 		m := c.Member
 		if m == nil {
@@ -132,16 +142,45 @@ func (s *State) Apply(data []byte) error {
 		for _, bs := range s.Backups {
 			total += len(bs)
 		}
-		if total >= MaxBackups {
-			return fmt.Errorf("%w: the catalog holds its %d backups already", ErrRefused, MaxBackups)
-		}
 		nb := *b
 		nb.At = c.At
+		n := backupBytes(&nb, len(s.Backups[b.Set]) == 0)
+		if total >= MaxBackups || s.bytes+n > maxStateBytes {
+			return fmt.Errorf("%w: the catalog holds as many backups as it can", ErrRefused)
+		}
 		s.Backups[b.Set] = append(s.Backups[b.Set], &nb)
+		s.bytes += n
 	default:
 		return fmt.Errorf("%w: op %q", ErrRefused, c.Op)
 	}
 	return nil
+}
+
+// memberBytes is the most a member takes in a snapshot: as it encodes, at
+// the longest health, with its key in the map.
+func memberBytes(m *Member) int64 {
+	c := *m
+	c.Health = Suspect
+	b, _ := json.Marshal(&c)
+	k, _ := json.Marshal(m.ID)
+	return int64(len(b) + len(k) + 2)
+}
+
+// backupBytes is what a backup takes in a snapshot, and its set's key too
+// if it is the set's first.
+func backupBytes(b *Backup, first bool) int64 {
+	v, _ := json.Marshal(b)
+	n := int64(len(v) + 1)
+	if first {
+		k, _ := json.Marshal(b.Set)
+		n += int64(len(k) + 4)
+	}
+	return n
+}
+
+func validURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && len(s) <= MaxURL && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func validSet(name string) bool {
@@ -188,18 +227,25 @@ func Restore(data []byte) (*State, error) {
 		s.Backups = map[string][]*Backup{}
 	}
 	// A snapshot is held to what Apply would have let in.
+	backups := 0
 	for id, m := range s.Members {
-		if m == nil || m.ID != id || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil ||
+		if m == nil || m.ID != id || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil || !validURL(m.URL) ||
 			(m.Health != Alive && m.Health != Suspect && m.Health != Dead) {
 			return nil, fmt.Errorf("meta: a snapshot with a bad member %q", id)
 		}
+		s.bytes += memberBytes(m)
 	}
 	for set, bs := range s.Backups {
-		for _, b := range bs {
+		for i, b := range bs {
 			if b == nil || b.Set != set || !validSet(set) || b.ID.IsZero() {
 				return nil, fmt.Errorf("meta: a snapshot with a bad backup in %q", set)
 			}
+			s.bytes += backupBytes(b, i == 0)
+			backups++
 		}
+	}
+	if len(s.Members) > MaxMembers || backups > MaxBackups || s.bytes > maxStateBytes {
+		return nil, errors.New("meta: a snapshot larger than the state may grow")
 	}
 	return s, nil
 }

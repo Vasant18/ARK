@@ -80,8 +80,8 @@ func timeout(r *http.Request) (context.Context, context.CancelFunc) {
 }
 
 // maxRaftBody bounds a batch, snapshots included; senders split batches to
-// fit it, and the state's caps keep a snapshot well under it. Unverified
-// bodies read at once are bounded by Server.verifying, each by readWithin.
+// fit it, and the state's byte budget keeps a snapshot under it. Bodies
+// read at once are bounded by Server.verifying, each by readWithin.
 const (
 	maxRaftBody = 16 << 20
 	readWithin  = 5 * time.Second
@@ -91,7 +91,8 @@ func (s *Server) raftIn(w http.ResponseWriter, r *http.Request) {
 	refuse := func() {
 		reply(w, http.StatusUnauthorized, map[string]string{"error": "raft messages must be signed by the replica they are from"})
 	}
-	c, err := parseClaim(r.Header.Get(raftHeader), s.cfg.PeerKeys, s.cfg.ID, time.Now())
+	// The header is signed: no slot goes to a claim nobody made.
+	c, err := parseClaim(r.Header.Get(raftHeader), s.cfg.PeerKeys, s.cfg.ID, time.Now(), maxRaftBody)
 	if err != nil {
 		refuse()
 		return
@@ -101,7 +102,7 @@ func (s *Server) raftIn(w http.ResponseWriter, r *http.Request) {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
 	case <-time.After(time.Second):
-		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "too many batches being checked"})
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "too many batches being read from that replica"})
 		return
 	case <-r.Context().Done():
 		return
@@ -109,12 +110,8 @@ func (s *Server) raftIn(w http.ResponseWriter, r *http.Request) {
 	// A slow sender loses its slot: a real peer sends a batch in well under
 	// its own five-second timeout.
 	http.NewResponseController(w).SetReadDeadline(time.Now().Add(readWithin))
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRaftBody))
-	if err != nil {
-		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
-		return
-	}
-	if c.verify(s.cfg.PeerKeys, s.cfg.ID, body) != nil {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, c.length))
+	if err != nil || c.matches(body) != nil {
 		refuse()
 		return
 	}

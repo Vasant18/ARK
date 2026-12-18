@@ -3,6 +3,7 @@ package meta
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -19,11 +20,14 @@ import (
 // replica broken into can speak only as itself: a forged vote, entry or
 // snapshot from another replica's name does not verify.
 //
-// A batch carries its sender, its time and its signature:
+// A batch carries, in a header, its sender, time, body length and body
+// hash, signed:
 //
-//	X-Vaultmesh-Raft: <from> <unix seconds> <base64 signature>
+//	X-Vaultmesh-Raft: <from> <unix seconds> <length> <sha-256 hex> <base64 signature>
 //
-// signed over the context, sender, receiver, time and body. Raft takes old
+// The signature covers those and the receiver, so it is checked before a
+// byte of the body is read: a claim nobody signed never holds a slot. The
+// body is then read up to its length and held to its hash. Raft takes old
 // and repeated messages in its stride, so the time only bounds how long a
 // captured batch could be replayed.
 const (
@@ -31,50 +35,60 @@ const (
 	maxSkew    = 60 * time.Second
 )
 
-func signed(from, to uint64, at int64, body []byte) []byte {
-	return append(fmt.Appendf(nil, "vaultmesh raft v1\n%d\n%d\n%d\n", from, to, at), body...)
+func signed(from, to uint64, at, length int64, sum [32]byte) []byte {
+	return fmt.Appendf(nil, "vaultmesh raft v2\n%d\n%d\n%d\n%d\n%x\n", from, to, at, length, sum)
 }
 
 func sign(key ed25519.PrivateKey, from, to uint64, at time.Time, body []byte) string {
-	sig := ed25519.Sign(key, signed(from, to, at.Unix(), body))
-	return fmt.Sprintf("%d %d %s", from, at.Unix(), base64.StdEncoding.EncodeToString(sig))
+	sum := sha256.Sum256(body)
+	sig := ed25519.Sign(key, signed(from, to, at.Unix(), int64(len(body)), sum))
+	return fmt.Sprintf("%d %d %d %x %s", from, at.Unix(), len(body), sum, base64.StdEncoding.EncodeToString(sig))
 }
 
-// claim is what a batch's header says: who sent it, when, and the
-// signature to check once the body is read.
+// claim is a batch's header, signature checked: who sent it, and the body
+// it vouches for.
 type claim struct {
-	from uint64
-	at   int64
-	sig  []byte
+	from   uint64
+	length int64
+	sum    [32]byte
 }
 
-// parseClaim checks all of a header that needs no body: three fields, a
-// peer other than self, signed near now. A batch failing any of it is
-// refused before its body is read.
-func parseClaim(header string, keys map[uint64]ed25519.PublicKey, self uint64, now time.Time) (claim, error) {
+// parseClaim checks a header in full, signature and all, without the body:
+// a peer other than self, signed near now for this replica, vouching for a
+// body no longer than limit.
+func parseClaim(header string, keys map[uint64]ed25519.PublicKey, self uint64, now time.Time, limit int64) (claim, error) {
 	var c claim
 	parts := strings.Fields(header)
-	if len(parts) != 3 {
+	if len(parts) != 5 {
 		return c, errors.New("no signature")
 	}
 	from, err1 := strconv.ParseUint(parts[0], 10, 64)
 	at, err2 := strconv.ParseInt(parts[1], 10, 64)
-	sig, err3 := base64.StdEncoding.DecodeString(parts[2])
+	length, err3 := strconv.ParseInt(parts[2], 10, 64)
+	sum, err4 := hex.DecodeString(parts[3])
+	sig, err5 := base64.StdEncoding.DecodeString(parts[4])
 	switch {
-	case err1 != nil || err2 != nil || err3 != nil || len(sig) != ed25519.SignatureSize:
+	case err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || len(sum) != 32 || len(sig) != ed25519.SignatureSize:
 		return c, errors.New("a malformed signature")
 	case keys[from] == nil || from == self:
 		return c, fmt.Errorf("replica %d is not a peer", from)
 	case now.Sub(time.Unix(at, 0)).Abs() > maxSkew:
 		return c, errors.New("signed too long ago, or in the future")
+	case length < 0 || length > limit:
+		return c, fmt.Errorf("a body of %d bytes", length)
 	}
-	return claim{from, at, sig}, nil
+	c = claim{from: from, length: length}
+	copy(c.sum[:], sum)
+	if !ed25519.Verify(keys[from], signed(from, self, at, length, c.sum), sig) {
+		return claim{}, fmt.Errorf("not signed by replica %d", from)
+	}
+	return c, nil
 }
 
-// verify checks the claim's signature over the body, for to.
-func (c claim) verify(keys map[uint64]ed25519.PublicKey, to uint64, body []byte) error {
-	if !ed25519.Verify(keys[c.from], signed(c.from, to, c.at, body), c.sig) {
-		return fmt.Errorf("not signed by replica %d", c.from)
+// matches checks the body read is the one the claim vouched for.
+func (c claim) matches(body []byte) error {
+	if int64(len(body)) != c.length || sha256.Sum256(body) != c.sum {
+		return errors.New("the body is not the one signed for")
 	}
 	return nil
 }
