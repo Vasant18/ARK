@@ -77,11 +77,16 @@ type sim struct {
 	net   []inflight
 	group map[uint64]int // nodes talk only within a group
 	// faults
-	drop, dup float64
-	crashRate float64 // per step; a reboot (a crash and an instant restart) is as likely
-	batch     int     // MaxEntries: small batches replicate logs in pieces
-	delay     int
-	trace     []string
+	drop, dup            float64
+	crashRate            float64 // per step; a reboot (a crash and an instant restart) is as likely
+	batch                int     // MaxEntries: small batches replicate logs in pieces
+	preVote, checkQuorum bool
+	// reads asked and not yet answered: id → the highest index any node
+	// had applied when it was asked, which the answer must cover
+	reads  map[uint64]uint64
+	readID uint64
+	delay  int
+	trace  []string
 	// what the checks hold the cluster to
 	leaderOf  map[uint64]uint64   // term → leader
 	digestAt  map[uint64][32]byte // index → state machine digest after it
@@ -108,6 +113,8 @@ func newSim(t testing.TB, seed uint64, size int) *sim {
 	s.delay = 1 + s.rng.IntN(6)
 	s.crashRate = []float64{0.002, 0.006, 0.02}[s.rng.IntN(3)]
 	s.batch = 1 + s.rng.IntN(4)
+	s.preVote, s.checkQuorum = seed%4 == 1 || seed%4 == 3, seed%4 >= 2
+	s.reads = map[uint64]uint64{}
 	for _, id := range s.peers {
 		s.nodes[id] = &simNode{id: id}
 		s.start(id)
@@ -130,7 +137,7 @@ func (s *sim) fail(format string, a ...any) {
 
 func (s *sim) start(id uint64) {
 	n := s.nodes[id]
-	core, err := New(Config{ID: id, Peers: s.peers, ElectionTicks: 10, HeartbeatTicks: 2, MaxEntries: s.batch,
+	core, err := New(Config{ID: id, Peers: s.peers, ElectionTicks: 10, HeartbeatTicks: 2, MaxEntries: s.batch, PreVote: s.preVote, CheckQuorum: s.checkQuorum,
 		Rand: rand.New(rand.NewPCG(s.rng.Uint64(), id))},
 		Stored{Hard: n.disk.Hard, Snapshot: n.disk.Snapshot, Entries: slices.Clone(n.disk.Entries)})
 	if err != nil {
@@ -170,6 +177,16 @@ func (s *sim) process(n *simNode) {
 			s.seq++
 			s.net = append(s.net, inflight{at: s.now + 1 + s.rng.IntN(s.delay), seq: s.seq, m: m})
 		}
+	}
+	for _, rs := range rd.ReadStates {
+		if min, ok := s.reads[rs.ID]; ok && rs.Index < min {
+			s.fail("linearizability: node %d answers read %d at index %d, but entry %d was applied before it was asked", n.id, rs.ID, rs.Index, min)
+		}
+		delete(s.reads, rs.ID)
+		s.stats["reads"]++
+	}
+	for _, id := range rd.DroppedReads {
+		delete(s.reads, id)
 	}
 	if rd.Restore {
 		n.sm = decode(rd.Snapshot.Data)
@@ -290,6 +307,25 @@ func (s *sim) propose() {
 	}
 }
 
+// read asks a random node for a consistent read. Only a leader can take
+// one; whatever it answers must cover every entry applied so far.
+func (s *sim) read() {
+	up := s.up()
+	if len(up) == 0 {
+		return
+	}
+	n := s.nodes[up[s.rng.IntN(len(up))]]
+	var applied uint64
+	for _, o := range s.nodes {
+		applied = max(applied, o.sm.index)
+	}
+	s.readID++
+	if n.core.ReadIndex(s.readID) == nil {
+		s.reads[s.readID] = applied
+	}
+	s.process(n)
+}
+
 func (s *sim) compact() {
 	up := s.up()
 	if len(up) == 0 {
@@ -382,6 +418,9 @@ func (s *sim) run(steps int) {
 		if s.rng.Float64() < 0.02 {
 			s.compact()
 		}
+		if s.rng.Float64() < 0.2 {
+			s.read()
+		}
 		s.tick()
 		s.check(step%20 == 0)
 	}
@@ -442,8 +481,8 @@ func (s *sim) allApplied(i uint64) bool {
 }
 
 func (s *sim) report() string {
-	return fmt.Sprintf("seed %d (%d nodes, drop %.2f, dup %.2f, delay ≤%d, crashes %.3f, batch %d): %s\nreplay: VAULTMESH_SEED=%d go test ./raft -run TestSimulation -v\nlast events:\n%s",
-		s.seed, len(s.peers), s.drop, s.dup, s.delay, s.crashRate, s.batch, s.failed, s.seed, strings.Join(s.trace[max(0, len(s.trace)-60):], "\n"))
+	return fmt.Sprintf("seed %d (%d nodes, drop %.2f, dup %.2f, delay ≤%d, crashes %.3f, batch %d, prevote %v, checkquorum %v): %s\nreplay: VAULTMESH_SEED=%d go test ./raft -run TestSimulation -v\nlast events:\n%s",
+		s.seed, len(s.peers), s.drop, s.dup, s.delay, s.crashRate, s.batch, s.preVote, s.checkQuorum, s.failed, s.seed, strings.Join(s.trace[max(0, len(s.trace)-60):], "\n"))
 }
 
 func seeds() (from, n uint64) {

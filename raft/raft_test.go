@@ -12,14 +12,21 @@ type cluster struct {
 	t       *testing.T
 	peers   []uint64
 	batch   int
+	opts    func(*Config)
 	nodes   map[uint64]*Node // nil while crashed
 	disks   map[uint64]*disk
 	queue   []Message
 	applied map[uint64]map[uint64]Entry // node → index → entry it applied
+	reads   []ReadState                 // confirmed, by any node
+	dropped []uint64
 }
 
 func newCluster(t *testing.T, size, batch int) *cluster {
-	c := &cluster{t: t, batch: batch, nodes: map[uint64]*Node{}, disks: map[uint64]*disk{}, applied: map[uint64]map[uint64]Entry{}}
+	return newClusterWith(t, size, batch, nil)
+}
+
+func newClusterWith(t *testing.T, size, batch int, opts func(*Config)) *cluster {
+	c := &cluster{t: t, batch: batch, opts: opts, nodes: map[uint64]*Node{}, disks: map[uint64]*disk{}, applied: map[uint64]map[uint64]Entry{}}
 	for i := range size {
 		c.peers = append(c.peers, uint64(i+1))
 	}
@@ -33,8 +40,11 @@ func newCluster(t *testing.T, size, batch int) *cluster {
 
 func (c *cluster) start(id uint64) {
 	d := c.disks[id]
-	n, err := New(Config{ID: id, Peers: c.peers, ElectionTicks: 10, HeartbeatTicks: 1, MaxEntries: c.batch, Rand: rand.New(rand.NewPCG(id, 1))},
-		Stored{Hard: d.Hard, Snapshot: d.Snapshot, Entries: slices.Clone(d.Entries)})
+	cfg := Config{ID: id, Peers: c.peers, ElectionTicks: 10, HeartbeatTicks: 1, MaxEntries: c.batch, Rand: rand.New(rand.NewPCG(id, 1))}
+	if c.opts != nil {
+		c.opts(&cfg)
+	}
+	n, err := New(cfg, Stored{Hard: d.Hard, Snapshot: d.Snapshot, Entries: slices.Clone(d.Entries)})
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -51,6 +61,8 @@ func (c *cluster) process(id uint64) {
 		c.t.Fatal(err)
 	}
 	c.queue = append(c.queue, rd.Messages...)
+	c.reads = append(c.reads, rd.ReadStates...)
+	c.dropped = append(c.dropped, rd.DroppedReads...)
 	for _, e := range rd.Committed {
 		c.applied[id][e.Index] = e
 	}
@@ -296,5 +308,116 @@ func TestConfigsAreChecked(t *testing.T) {
 	if _, err := New(Config{ID: 1, Peers: []uint64{1}, ElectionTicks: 10, HeartbeatTicks: 1, MaxEntries: 1, Rand: r},
 		Stored{Entries: []Entry{{Index: 2, Term: 1}}}); err == nil {
 		t.Error("a stored log with a gap was accepted")
+	}
+}
+
+// tickAll ticks every running node k times, delivering what ok allows
+// after each tick and dropping the rest.
+func (c *cluster) tickAll(k int, ok func(Message) bool) {
+	for range k {
+		for _, id := range c.peers {
+			if c.nodes[id] != nil {
+				c.nodes[id].Tick()
+				c.process(id)
+			}
+		}
+		c.deliver(ok, nil)
+		c.drop(all)
+	}
+}
+
+func except(id uint64) func(Message) bool {
+	return func(m Message) bool { return m.From != id && m.To != id }
+}
+
+// With PreVote, a node cut off from the rest asks before it raises its
+// term, is refused, and on rejoining leaves the leader be. Without it, the
+// same node comes back with a higher term and deposes the leader.
+func TestPreVoteKeepsARejoiningNodeFromDeposingTheLeader(t *testing.T) {
+	for _, preVote := range []bool{true, false} {
+		c := newClusterWith(t, 3, 64, func(cfg *Config) { cfg.PreVote, cfg.CheckQuorum = preVote, preVote })
+		c.elect(1, all)
+		c.tickAll(3, all)
+		term := c.nodes[1].term
+		c.tickAll(100, except(3)) // node 3 is cut off
+		c.tickAll(30, all)
+		switch {
+		case preVote && (c.nodes[3].term != term || c.nodes[1].state != Leader || c.nodes[1].term != term):
+			t.Fatalf("with pre-vote: node 3 at term %d, node 1 %v at term %d, was %d", c.nodes[3].term, c.nodes[1].state, c.nodes[1].term, term)
+		case !preVote && c.nodes[1].term == term:
+			t.Fatalf("without pre-vote the rejoining node should have raised the term; it is still %d", term)
+		}
+	}
+}
+
+// With CheckQuorum, a leader that hears from no quorum for an election
+// timeout steps down, and so stops answering reads it cannot confirm.
+func TestCheckQuorumStepsDownALeaderCutOff(t *testing.T) {
+	c := newClusterWith(t, 3, 64, func(cfg *Config) { cfg.CheckQuorum = true })
+	c.elect(1, all)
+	c.tickAll(3, all)
+	c.tickAll(25, except(1))
+	if c.nodes[1].state == Leader {
+		t.Fatal("a leader cut off from both followers still leads")
+	}
+}
+
+// A read is confirmed only once a quorum answers after it was asked; a
+// leader cut off never confirms it, and drops it when it stops leading.
+func TestAReadWaitsForAQuorum(t *testing.T) {
+	c := newCluster(t, 3, 64)
+	c.campaign(1)
+	if err := c.nodes[1].ReadIndex(1); err == nil {
+		t.Fatal("a candidate took a read")
+	}
+	c.deliver(all, nil)
+	c.tickAll(2, all)
+	must(t, c.nodes[1].ReadIndex(7))
+	c.process(1)
+	if len(c.reads) != 0 {
+		t.Fatal("a read was confirmed before any follower answered")
+	}
+	c.deliver(all, nil)
+	if len(c.reads) != 1 || c.reads[0].ID != 7 || c.reads[0].Index != c.nodes[1].commit {
+		t.Fatalf("confirmed %+v", c.reads)
+	}
+	// Cut off, the leader cannot confirm; once deposed, it drops the read.
+	must(t, c.nodes[1].ReadIndex(8))
+	c.process(1)
+	c.drop(all)
+	c.campaign(2)
+	c.deliver(among(2, 3), nil)
+	c.deliver(all, nil)
+	if len(c.reads) != 1 || !slices.Contains(c.dropped, 8) {
+		t.Fatalf("a deposed leader: confirmed %+v, dropped %v", c.reads, c.dropped)
+	}
+}
+
+// A new leader cannot answer reads until an entry of its term commits: it
+// does not yet know how far the log is committed.
+func TestANewLeaderReadsOnlyOnceItsTermCommits(t *testing.T) {
+	c := newCluster(t, 3, 64)
+	c.elect(1, all)
+	if err := c.nodes[1].ReadIndex(1); err != ErrNotReady {
+		t.Fatalf("before its no-op committed: %v", err)
+	}
+	c.deliver(all, nil)
+	if err := c.nodes[1].ReadIndex(2); err != nil {
+		t.Fatalf("after: %v", err)
+	}
+}
+
+// A pre-vote is refused by a node that still hears from its leader: here
+// the link between nodes 1 and 3 is cut, so node 3 never hears the leader
+// and asks node 2, which still does.
+func TestAPreVoteIsRefusedWhileTheLeaderIsHeard(t *testing.T) {
+	c := newClusterWith(t, 3, 64, func(cfg *Config) { cfg.PreVote, cfg.CheckQuorum = true, true })
+	c.elect(1, all)
+	c.tickAll(3, all)
+	term := c.nodes[1].term
+	cut13 := func(m Message) bool { return !among(1, 3)(m) }
+	c.tickAll(60, cut13)
+	if c.nodes[3].term != term || c.nodes[1].state != Leader || c.nodes[1].term != term {
+		t.Fatalf("node 3 at term %d; node 1 %v at term %d, was %d", c.nodes[3].term, c.nodes[1].state, c.nodes[1].term, term)
 	}
 }

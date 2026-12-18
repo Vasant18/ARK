@@ -91,14 +91,9 @@ loss of a minority and every node sees it in the same order.
   requests sent on to the leader. Membership of the Raft group itself is
   fixed at start; membership of the storage cluster is data in it.
 - **Built as a deterministic core** (M2): `Tick`, `Step` and `Ready`, as
-  etcd's raft is, so the simulator drives the same code the nodes run. Not
-  in M2, and owed to M3:
-  - linearizable reads (ReadIndex: a leader confirms it still leads before
-    answering from its state);
-  - PreVote and CheckQuorum, which keep a node that rejoins from a
-    partition from forcing an election, and a leader cut off from leading
-    on alone. Both are about liveness, not safety; without them, a
-    partition costs extra elections, never a lost entry.
+  etcd's raft is, so the simulator drives the same code the nodes run. M3
+  adds PreVote and CheckQuorum, so a partition costs no needless elections,
+  and ReadIndex, so a read from the leader is linearizable.
 - **The state machine** holds the members, the backups, retention policies
   and GC state. Every change is a log entry, so all replicas apply the same
   changes in the same order.

@@ -76,6 +76,15 @@ the nodes.
   promises what a crash could make it forget. The core covers election,
   replication, a no-op from each new leader, and snapshots, which are sent
   to followers too far behind.
+- **Pre-vote, check-quorum and read-index.** With PreVote, a node whose
+  election timer runs out first asks whether it could win, so one rejoining
+  from a partition does not raise the term and depose a leader the rest
+  still follow. With CheckQuorum, a leader that hears from no quorum within
+  an election timeout steps down, and a follower that has heard its leader
+  lately ignores vote requests. `ReadIndex` answers a read consistently:
+  the leader notes its commit index, then confirms with a quorum, through a
+  sequence number on its appends, that it still leads. It refuses until an
+  entry of its own term has committed.
 - **A write-ahead log** keeps each `Ready` as one record, checksummed
   (CRC-32C) and synced. A crash leaves a `Ready` wholly on disk or not at
   all. That matters: a follower installing a snapshot also cuts its log,
@@ -96,8 +105,11 @@ the nodes.
     term;
   - state machine safety: a hash chain over every entry applied, so two
     nodes that agree on an index agree on all before it;
-  - log matching.
+  - log matching;
+  - linearizable reads: a confirmed read covers every entry applied
+    anywhere before it was asked.
 
+  Each seed runs one of the four combinations of PreVote and CheckQuorum.
   At the end it heals everything and requires a new entry to reach every
   node. Over 300 seeds the run has 5,299 crashes, 3,568 partitions, 3,652
   leaders, 14,829 snapshots sent and 224,763 entries committed. 3,000 seeds
@@ -116,6 +128,12 @@ the nodes.
   | Commit past the last entry a message matched | a scripted test |
   | Take messages from an old term | the simulator, 68 of 300 |
   | No no-op from a new leader | three scripted tests |
+  | Confirm a read without a quorum | the simulator: stale reads, 33 of 300 |
+  | Confirm a read with acknowledgements from before it | a scripted test |
+  | Read before the leader's term has committed | a scripted test; the simulator, 85 of 300 |
+  | Grant a pre-vote while still hearing the leader | a scripted one-way partition |
+  | A leader cut off keeps leading | a scripted test |
+  | A pre-vote raises the voter's term | the simulator, 150 of 300 |
 
   Random faults rarely line up a narrow sequence such as Figure 8's, which
   is why those scenarios are scripted message by message.
