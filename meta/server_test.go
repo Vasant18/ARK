@@ -1,12 +1,14 @@
 package meta
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +24,7 @@ const token = "a-cluster-token-for-tests"
 type replica struct {
 	id  uint64
 	dir string
+	key ed25519.PrivateKey
 	cfg Config
 	srv atomic.Pointer[Server]
 	ts  *httptest.Server
@@ -34,10 +37,19 @@ type metaCluster struct {
 
 func newMetaCluster(t *testing.T, n int, compact uint64) *metaCluster {
 	t.Helper()
+	return newMetaClusterWith(t, n, func(c *Config) { c.CompactEvery = compact })
+}
+
+func newMetaClusterWith(t *testing.T, n int, opts func(*Config)) *metaCluster {
+	t.Helper()
 	c := &metaCluster{t: t}
 	peers := map[uint64]string{}
+	keys := map[uint64]ed25519.PublicKey{}
 	for i := range n {
-		r := &replica{id: uint64(i + 1), dir: t.TempDir()}
+		priv, pub, err := NewRaftKey()
+		must(t, err)
+		r := &replica{id: uint64(i + 1), dir: t.TempDir(), key: priv}
+		keys[r.id] = pub
 		r.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			s := r.srv.Load()
 			if s == nil {
@@ -52,7 +64,8 @@ func newMetaCluster(t *testing.T, n int, compact uint64) *metaCluster {
 		c.rs = append(c.rs, r)
 	}
 	for _, r := range c.rs {
-		r.cfg = Config{ID: r.id, Peers: peers, Dir: r.dir, Token: token, Tick: 20 * time.Millisecond, CompactEvery: compact}
+		r.cfg = Config{ID: r.id, Peers: peers, Dir: r.dir, Token: token, Tick: 20 * time.Millisecond, Key: r.key, PeerKeys: keys}
+		opts(&r.cfg)
 		c.start(r)
 	}
 	t.Cleanup(func() {
@@ -240,11 +253,10 @@ func TestARefusedCommandIsAConflict(t *testing.T) {
 	}
 }
 
-// Without the token, nothing: not the catalog, and not Raft, where a
-// forged message could otherwise cast votes.
+// Without the token, nothing of the API answers.
 func TestTheTokenIsNeeded(t *testing.T) {
 	c := newMetaCluster(t, 3, 0)
-	for _, path := range []string{"/v1/meta/members", "/v1/meta/status"} {
+	for _, path := range []string{"/v1/meta/members", "/v1/meta/status", "/v1/meta/health"} {
 		resp, err := http.Get(c.rs[0].ts.URL + path)
 		must(t, err)
 		resp.Body.Close()
@@ -252,11 +264,66 @@ func TestTheTokenIsNeeded(t *testing.T) {
 			t.Errorf("%s: %d", path, resp.StatusCode)
 		}
 	}
-	resp, err := http.Post(c.rs[0].ts.URL+"/v1/raft", "application/json", strings.NewReader(`[{"type":0,"from":2,"to":1,"term":99}]`))
+}
+
+// postRaft sends a batch to replica to, with the header given.
+func postRaft(t *testing.T, r *replica, header string, body []byte, bearer string) int {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, r.ts.URL+"/v1/raft", bytes.NewReader(body))
+	if header != "" {
+		req.Header.Set(raftHeader, header)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	must(t, err)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("raft without a token: %d", resp.StatusCode)
+	return resp.StatusCode
+}
+
+// Raft's traffic needs a replica's signature, not the cluster token, which
+// every client holds; and a replica can speak only as itself.
+func TestOnlyAReplicaSpeaksRaftAndOnlyForItself(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	lead := c.leader()
+	var victim, other *replica
+	for _, r := range c.rs {
+		if r != lead && victim == nil {
+			victim = r
+		} else if r != lead {
+			other = r
+		}
+	}
+	term := victim.srv.Load().Status().Term
+	// An append in a later term would make the victim follow whoever sent
+	// it into that term: lease or no lease.
+	forged := func(from uint64) []byte {
+		b, _ := json.Marshal([]raft.Message{{Type: raft.MsgApp, From: from, To: victim.id, Term: term + 50}})
+		return b
+	}
+	stranger, _, _ := NewRaftKey()
+	for what, c := range map[string]struct {
+		header, bearer string
+		body           []byte
+		want           int
+	}{
+		"the cluster token":  {"", token, forged(other.id), http.StatusUnauthorized},
+		"no signature":       {"", "", forged(other.id), http.StatusUnauthorized},
+		"a stranger's key":   {sign(stranger, other.id, victim.id, time.Now(), forged(other.id)), "", forged(other.id), http.StatusUnauthorized},
+		"signed long ago":    {sign(other.key, other.id, victim.id, time.Now().Add(-time.Hour), forged(other.id)), "", forged(other.id), http.StatusUnauthorized},
+		"a changed body":     {sign(other.key, other.id, victim.id, time.Now(), forged(other.id)), "", forged(lead.id), http.StatusUnauthorized},
+		"for another target": {sign(other.key, other.id, lead.id, time.Now(), forged(other.id)), "", forged(other.id), http.StatusUnauthorized},
+		// Signed by a replica, but in another's name: taken, then dropped.
+		"in another's name": {sign(other.key, other.id, victim.id, time.Now(), forged(lead.id)), "", forged(lead.id), http.StatusNoContent},
+	} {
+		if got := postRaft(t, victim, c.header, c.body, c.bearer); got != c.want {
+			t.Errorf("%s: %d, want %d", what, got, c.want)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := victim.srv.Load().Status().Term; got >= term+50 {
+		t.Fatalf("a forged append moved replica %d to term %d", victim.id, got)
 	}
 }
 

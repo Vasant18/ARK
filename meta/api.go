@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -11,13 +12,16 @@ import (
 	"github.com/Vasant18/vaultmesh/raft"
 )
 
-// Handler serves the replica's HTTP API, behind the cluster token:
+// Handler serves the replica's HTTP API, behind the cluster token, except
+// for Raft's own traffic, which must be signed by the replica it is from:
 //
-//	POST /v1/raft             messages from the other replicas
+//	POST /v1/raft             messages from the other replicas, signed
 //	POST /v1/meta/members     add a storage node: {"id", "url"}
 //	GET  /v1/meta/members     the storage nodes, read through the leader
 //	POST /v1/meta/backups     record a backup: {"set", "id", "files", "bytes"}
 //	GET  /v1/meta/backups     the backups, ?set= for one set
+//	POST /v1/meta/heartbeat   a storage node's heartbeat: {"id", "stats"}
+//	GET  /v1/meta/health      the leader's view of every node
 //	GET  /v1/meta/status      this replica's view of Raft, for display
 //
 // A replica that does not lead answers writes and reads with 421 and where
@@ -29,8 +33,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/meta/members", s.members)
 	mux.HandleFunc("POST /v1/meta/backups", s.addBackup)
 	mux.HandleFunc("GET /v1/meta/backups", s.backups)
+	mux.HandleFunc("POST /v1/meta/heartbeat", s.heartbeat)
+	mux.HandleFunc("GET /v1/meta/health", s.health)
 	mux.HandleFunc("GET /v1/meta/status", s.statusOut)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/raft" {
+			mux.ServeHTTP(w, r)
+			return
+		}
 		if !authorized(r, s.cfg.Token) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="vaultmesh"`)
 			reply(w, http.StatusUnauthorized, map[string]string{"error": "a cluster token is needed"})
@@ -74,13 +84,24 @@ func timeout(r *http.Request) (context.Context, context.CancelFunc) {
 }
 
 func (s *Server) raftIn(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
+	if err != nil {
+		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	from, err := verify(r.Header.Get(raftHeader), s.cfg.PeerKeys, s.cfg.ID, time.Now(), body)
+	if err != nil || from == s.cfg.ID {
+		reply(w, http.StatusUnauthorized, map[string]string{"error": "raft messages must be signed by the replica they are from"})
+		return
+	}
 	var ms []raft.Message
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&ms); err != nil {
+	if err := json.Unmarshal(body, &ms); err != nil {
 		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	for _, m := range ms {
-		if m.To != s.cfg.ID || s.cfg.Peers[m.From] == "" {
+		// A replica speaks only for itself.
+		if m.To != s.cfg.ID || m.From != from {
 			continue
 		}
 		select {

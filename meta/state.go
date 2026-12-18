@@ -169,5 +169,19 @@ func Restore(data []byte) (*State, error) {
 	if s.Backups == nil {
 		s.Backups = map[string][]*Backup{}
 	}
+	// A snapshot is held to what Apply would have let in.
+	for id, m := range s.Members {
+		if m == nil || m.ID != id || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil ||
+			(m.Health != Alive && m.Health != Suspect && m.Health != Dead) {
+			return nil, fmt.Errorf("meta: a snapshot with a bad member %q", id)
+		}
+	}
+	for set, bs := range s.Backups {
+		for _, b := range bs {
+			if b == nil || b.Set != set || !validSet(set) || b.ID.IsZero() {
+				return nil, fmt.Errorf("meta: a snapshot with a bad backup in %q", set)
+			}
+		}
+	}
 	return s, nil
 }

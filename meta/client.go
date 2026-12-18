@@ -95,7 +95,7 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 					return fmt.Errorf("%w: %s", ErrConflict, msg)
 				case err == nil && status == http.StatusUnauthorized:
 					return fmt.Errorf("%s: %s", u, msg)
-				case err == nil && status == http.StatusBadRequest:
+				case err == nil && (status == http.StatusBadRequest || status == http.StatusNotFound):
 					return fmt.Errorf("%s: %s", u, msg)
 				case err == nil:
 					last = fmt.Errorf("%s: %d: %s", u, status, msg)
@@ -179,5 +179,17 @@ func (c *Client) RecordBackup(ctx context.Context, b Backup) error {
 func (c *Client) Backups(ctx context.Context, set string) ([]Backup, error) {
 	var out []Backup
 	err := c.call(ctx, http.MethodGet, "/v1/meta/backups?set="+url.QueryEscape(set), nil, &out)
+	return out, err
+}
+
+// Heartbeat tells the leader a storage node is up, and how it is.
+func (c *Client) Heartbeat(ctx context.Context, hb Heartbeat) error {
+	return c.call(ctx, http.MethodPost, "/v1/meta/heartbeat", hb, nil)
+}
+
+// Health is the leader's view of every storage node.
+func (c *Client) Health(ctx context.Context) ([]Seen, error) {
+	var out []Seen
+	err := c.call(ctx, http.MethodGet, "/v1/meta/health", nil, &out)
 	return out, err
 }

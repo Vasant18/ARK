@@ -105,3 +105,18 @@ func TestASnapshotRestoresTheState(t *testing.T) {
 		t.Fatal("restored garbage")
 	}
 }
+
+// A snapshot is held to what Apply lets in.
+func TestASnapshotWithWhatApplyRefusesIsRefused(t *testing.T) {
+	for what, raw := range map[string]string{
+		"a member at no address": `{"members":{"n1":{"id":"n1","url":"","health":"alive"}}}`,
+		"a member misfiled":      `{"members":{"n1":{"id":"n2","url":"http://a","health":"alive"}}}`,
+		"a made-up health":       `{"members":{"n1":{"id":"n1","url":"http://a","health":"great"}}}`,
+		"a backup misfiled":      `{"backups":{"a":[{"set":"b","id":"` + chunk.Sum(nil).String() + `"}]}}`,
+		"a backup with no id":    `{"backups":{"a":[{"set":"a","id":"` + chunk.Hash{}.String() + `"}]}}`,
+	} {
+		if _, err := Restore([]byte(raw)); err == nil {
+			t.Errorf("%s: restored", what)
+		}
+	}
+}

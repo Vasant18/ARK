@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/binary"
@@ -25,13 +26,20 @@ type Config struct {
 	ID    uint64            // this replica's Raft id
 	Peers map[uint64]string // every replica's Raft id → base URL, this one's included
 	Dir   string            // where its write-ahead log lives
-	Token string            // the cluster token, for calls in and out
+	Token string            // the cluster token, for the API
+	// Key signs what this replica sends the others; PeerKeys are every
+	// replica's public keys, this one's included, to check what arrives.
+	Key      ed25519.PrivateKey
+	PeerKeys map[uint64]ed25519.PublicKey
 	// Tick is Raft's clock: an election takes 10 to 20 ticks, a heartbeat
 	// goes every tick. 100 ms if unset.
 	Tick time.Duration
 	// CompactEvery is how many applied entries are folded into a snapshot
 	// at a time. 1000 if unset.
 	CompactEvery uint64
+	// A storage node silent for SuspectAfter (5 s) is suspect, and for
+	// DeadAfter (30 s) dead. The leader looks every DetectEvery (1 s).
+	SuspectAfter, DeadAfter, DetectEvery time.Duration
 }
 
 var (
@@ -68,6 +76,9 @@ type Server struct {
 	done   chan struct{}
 	peers  map[uint64]*sender
 	broken atomic.Pointer[error]
+	det    *detector
+
+	detectDone sync.WaitGroup
 
 	// Owned by the loop.
 	waiting   map[uint64]waiter
@@ -88,8 +99,31 @@ func Open(cfg Config) (*Server, error) {
 	if cfg.CompactEvery == 0 {
 		cfg.CompactEvery = 1000
 	}
+	if cfg.SuspectAfter == 0 {
+		cfg.SuspectAfter = 5 * time.Second
+	}
+	if cfg.DeadAfter == 0 {
+		cfg.DeadAfter = 30 * time.Second
+	}
+	if cfg.DetectEvery == 0 {
+		cfg.DetectEvery = time.Second
+	}
+	if cfg.DeadAfter <= cfg.SuspectAfter {
+		return nil, errors.New("meta: a node must be suspect before it is dead")
+	}
 	if _, ok := cfg.Peers[cfg.ID]; !ok {
 		return nil, fmt.Errorf("meta: replica %d is not one of its peers", cfg.ID)
+	}
+	if cfg.Key == nil {
+		return nil, errors.New("meta: a replica needs its own key to sign with")
+	}
+	for id := range cfg.Peers {
+		if len(cfg.PeerKeys[id]) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("meta: no public key for replica %d", id)
+		}
+	}
+	if !cfg.Key.Public().(ed25519.PublicKey).Equal(cfg.PeerKeys[cfg.ID]) {
+		return nil, errors.New("meta: this replica's key is not the one its peers know it by")
 	}
 	wal, stored, err := raft.OpenWAL(cfg.Dir)
 	if err != nil {
@@ -115,11 +149,12 @@ func Open(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, wal: wal, node: node, state: NewState(), in: make(chan raft.Message, 1024), ops: make(chan func()),
 		stop: make(chan struct{}), done: make(chan struct{}), peers: map[uint64]*sender{},
-		waiting: map[uint64]waiter{}, reads: map[uint64]pendingRead{}}
+		waiting: map[uint64]waiter{}, reads: map[uint64]pendingRead{},
+		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for id, url := range cfg.Peers {
 		if id != cfg.ID {
-			s.peers[id] = newSender(url, cfg.Token, client)
+			s.peers[id] = newSender(url, cfg.ID, id, cfg.Key, client)
 		}
 	}
 	if err := s.ready(); err != nil {
@@ -128,6 +163,8 @@ func Open(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	go s.run()
+	s.detectDone.Add(1)
+	go s.detect()
 	return s, nil
 }
 
@@ -139,6 +176,7 @@ func (s *Server) Close() error {
 		close(s.stop)
 	}
 	<-s.done
+	s.detectDone.Wait()
 	s.closePeers()
 	return s.wal.Close()
 }
@@ -356,14 +394,16 @@ func (s *Server) send(ms []raft.Message) {
 // message lost, so a peer too slow to keep up loses some, rather than
 // holding up the loop.
 type sender struct {
-	url, token string
-	http       *http.Client
-	ch         chan []raft.Message
-	done       chan struct{}
+	url      string
+	from, to uint64
+	key      ed25519.PrivateKey
+	http     *http.Client
+	ch       chan []raft.Message
+	done     chan struct{}
 }
 
-func newSender(url, token string, client *http.Client) *sender {
-	p := &sender{url: url, token: token, http: client, ch: make(chan []raft.Message, 256), done: make(chan struct{})}
+func newSender(url string, from, to uint64, key ed25519.PrivateKey, client *http.Client) *sender {
+	p := &sender{url: url, from: from, to: to, key: key, http: client, ch: make(chan []raft.Message, 256), done: make(chan struct{})}
 	go p.run()
 	return p
 }
@@ -404,7 +444,7 @@ func (p *sender) run() {
 		if err != nil {
 			continue
 		}
-		req.Header.Set("Authorization", "Bearer "+p.token)
+		req.Header.Set(raftHeader, sign(p.key, p.from, p.to, time.Now(), body))
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := p.http.Do(req); err == nil {
 			resp.Body.Close()
