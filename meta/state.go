@@ -95,11 +95,12 @@ func (s *State) Apply(data []byte) error {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return fmt.Errorf("%w: not a command: %v", ErrRefused, err)
 	}
-	// A time JSON cannot write would make every snapshot fail.
-	if y := c.At.Year(); y < 1 || y > 9999 {
-		return fmt.Errorf("%w: a time in the year %d", ErrRefused, y)
-	}
+	// A time JSON cannot write, as stored, in UTC, would make every
+	// snapshot fail.
 	c.At = c.At.UTC()
+	if _, err := c.At.MarshalJSON(); err != nil || c.At.Year() < 1 {
+		return fmt.Errorf("%w: a time JSON cannot write: %v", ErrRefused, c.At)
+	}
 	switch c.Op {
 	case OpAddMember:
 		m := c.Member

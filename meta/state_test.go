@@ -222,7 +222,8 @@ func TestHealthChangesKeepTheCountRestoreMakes(t *testing.T) {
 // with one is refused, and the state still snapshots.
 func TestATimeOutOfRangeIsRefused(t *testing.T) {
 	s := NewState()
-	for _, at := range []string{"10000-01-01T00:00:00Z", "-0005-01-01T00:00:00Z", "+12345-01-01T00:00:00Z"} {
+	// The last is in range as written, and in the year 10000 in UTC.
+	for _, at := range []string{"10000-01-01T00:00:00Z", "-0005-01-01T00:00:00Z", "+12345-01-01T00:00:00Z", "9999-12-31T23:59:59-23:59"} {
 		raw := fmt.Appendf(nil, `{"op":"add-member","at":%q,"member":{"id":"n1","url":"http://a"}}`, at)
 		if err := s.Apply(raw); !errors.Is(err, ErrRefused) {
 			t.Errorf("%s: %v", at, err)
