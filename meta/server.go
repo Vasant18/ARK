@@ -1,0 +1,421 @@
+package meta
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	mrand "math/rand/v2"
+	"net/http"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Vasant18/vaultmesh/raft"
+)
+
+// Config is one metadata replica.
+type Config struct {
+	ID    uint64            // this replica's Raft id
+	Peers map[uint64]string // every replica's Raft id → base URL, this one's included
+	Dir   string            // where its write-ahead log lives
+	Token string            // the cluster token, for calls in and out
+	// Tick is Raft's clock: an election takes 10 to 20 ticks, a heartbeat
+	// goes every tick. 100 ms if unset.
+	Tick time.Duration
+	// CompactEvery is how many applied entries are folded into a snapshot
+	// at a time. 1000 if unset.
+	CompactEvery uint64
+}
+
+var (
+	// errLost means a proposal's entry was replaced by another leader's: it
+	// did not take effect. Sending it again is safe.
+	errLost = errors.New("the proposal was lost to a change of leader; send it again")
+	// errUnknown means a snapshot overtook a proposal: it may or may not
+	// have taken effect. Commands are idempotent, so sending it again is safe.
+	errUnknown = errors.New("a snapshot overtook the proposal; send it again")
+	errDropped = errors.New("the replica stopped leading before it could confirm the read; ask again")
+	errStopped = errors.New("the metadata replica has stopped")
+)
+
+type waiter struct {
+	term uint64
+	res  chan error
+}
+
+type pendingRead struct {
+	fn  func(*State)
+	res chan error
+}
+
+// Server is one metadata replica. One goroutine owns the Raft node and the
+// state; everything else reaches them through ops.
+type Server struct {
+	cfg    Config
+	wal    *raft.WAL
+	node   *raft.Node
+	state  *State
+	in     chan raft.Message
+	ops    chan func()
+	stop   chan struct{}
+	done   chan struct{}
+	peers  map[uint64]*sender
+	broken atomic.Pointer[error]
+
+	// Owned by the loop.
+	waiting   map[uint64]waiter
+	reads     map[uint64]pendingRead
+	confirmed []raft.ReadState
+	applied   uint64
+	nextRead  uint64
+
+	mu     sync.Mutex
+	status raft.Status
+}
+
+// Open starts a replica from its log, and its loop and senders.
+func Open(cfg Config) (*Server, error) {
+	if cfg.Tick == 0 {
+		cfg.Tick = 100 * time.Millisecond
+	}
+	if cfg.CompactEvery == 0 {
+		cfg.CompactEvery = 1000
+	}
+	if _, ok := cfg.Peers[cfg.ID]; !ok {
+		return nil, fmt.Errorf("meta: replica %d is not one of its peers", cfg.ID)
+	}
+	wal, stored, err := raft.OpenWAL(cfg.Dir)
+	if err != nil {
+		return nil, err
+	}
+	var seed [16]byte
+	rand.Read(seed[:])
+	peers := slices.Sorted(func(yield func(uint64) bool) {
+		for id := range cfg.Peers {
+			if !yield(id) {
+				return
+			}
+		}
+	})
+	node, err := raft.New(raft.Config{
+		ID: cfg.ID, Peers: peers, ElectionTicks: 10, HeartbeatTicks: 1, MaxEntries: 256,
+		Rand:    mrand.New(mrand.NewPCG(binary.LittleEndian.Uint64(seed[:8]), binary.LittleEndian.Uint64(seed[8:]))),
+		PreVote: true, CheckQuorum: true,
+	}, stored)
+	if err != nil {
+		wal.Close()
+		return nil, err
+	}
+	s := &Server{cfg: cfg, wal: wal, node: node, state: NewState(), in: make(chan raft.Message, 1024), ops: make(chan func()),
+		stop: make(chan struct{}), done: make(chan struct{}), peers: map[uint64]*sender{},
+		waiting: map[uint64]waiter{}, reads: map[uint64]pendingRead{}}
+	client := &http.Client{Timeout: 5 * time.Second}
+	for id, url := range cfg.Peers {
+		if id != cfg.ID {
+			s.peers[id] = newSender(url, cfg.Token, client)
+		}
+	}
+	if err := s.ready(); err != nil {
+		s.closePeers()
+		wal.Close()
+		return nil, err
+	}
+	go s.run()
+	return s, nil
+}
+
+// Close stops the replica. Its log stays, to start from again.
+func (s *Server) Close() error {
+	select {
+	case <-s.stop:
+	default:
+		close(s.stop)
+	}
+	<-s.done
+	s.closePeers()
+	return s.wal.Close()
+}
+
+func (s *Server) closePeers() {
+	for _, p := range s.peers {
+		p.close()
+	}
+}
+
+func (s *Server) run() {
+	defer close(s.done)
+	t := time.NewTicker(s.cfg.Tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			s.node.Tick()
+		case m := <-s.in:
+			s.node.Step(m)
+		case f := <-s.ops:
+			f()
+		}
+		if err := s.ready(); err != nil {
+			// The log could not be written: going on would promise what a
+			// crash could take back.
+			log.Printf("vaultmesh: metadata replica %d stops: %v", s.cfg.ID, err)
+			s.broken.Store(&err)
+			return
+		}
+		s.mu.Lock()
+		s.status = s.node.Status()
+		s.mu.Unlock()
+	}
+}
+
+func empty(rd raft.Ready) bool {
+	return rd.HardState == nil && rd.Snapshot == nil && rd.From == 0 && len(rd.Messages) == 0 &&
+		len(rd.Committed) == 0 && len(rd.ReadStates) == 0 && len(rd.DroppedReads) == 0
+}
+
+// ready carries out what Raft asks: persist, send, apply; then it answers
+// whoever waits on what was applied, and compacts the log now and then.
+func (s *Server) ready() error {
+	for {
+		rd := s.node.Ready()
+		if empty(rd) {
+			return nil
+		}
+		if err := s.wal.Save(rd); err != nil {
+			return err
+		}
+		s.send(rd.Messages)
+		if rd.Restore {
+			st, err := Restore(rd.Snapshot.Data)
+			if err != nil {
+				return err
+			}
+			s.state, s.applied = st, rd.Snapshot.Index
+			for i, w := range s.waiting {
+				if i <= s.applied {
+					w.res <- errUnknown
+					delete(s.waiting, i)
+				}
+			}
+		}
+		for _, e := range rd.Committed {
+			var res error
+			if e.Data != nil {
+				res = s.state.Apply(e.Data)
+			}
+			s.applied = e.Index
+			if w, ok := s.waiting[e.Index]; ok {
+				if w.term != e.Term {
+					res = errLost
+				}
+				w.res <- res
+				delete(s.waiting, e.Index)
+			}
+		}
+		s.confirmed = append(s.confirmed, rd.ReadStates...)
+		for _, id := range rd.DroppedReads {
+			if r, ok := s.reads[id]; ok {
+				r.res <- errDropped
+				delete(s.reads, id)
+			}
+		}
+		k := 0
+		for ; k < len(s.confirmed) && s.confirmed[k].Index <= s.applied; k++ {
+			if r, ok := s.reads[s.confirmed[k].ID]; ok {
+				r.fn(s.state)
+				r.res <- nil
+				delete(s.reads, s.confirmed[k].ID)
+			}
+		}
+		s.confirmed = s.confirmed[k:]
+		if st := s.node.Status(); s.applied >= st.SnapshotIndex+s.cfg.CompactEvery {
+			data, err := s.state.Snapshot()
+			if err != nil {
+				return err
+			}
+			if err := s.node.Compact(s.applied, data); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// do runs f in the loop, which owns the node and the state.
+func (s *Server) do(ctx context.Context, f func()) error {
+	if err := s.broken.Load(); err != nil {
+		return *err
+	}
+	select {
+	case s.ops <- f:
+		return nil
+	case <-s.done:
+		return errStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Propose puts c in the log and waits until it is applied, returning what
+// applying it said.
+func (s *Server) Propose(ctx context.Context, c Command) error {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	res := make(chan error, 1)
+	if err := s.do(ctx, func() {
+		i, t, err := s.node.Propose(data)
+		if err != nil {
+			res <- err
+			return
+		}
+		s.waiting[i] = waiter{t, res}
+	}); err != nil {
+		return err
+	}
+	select {
+	case err := <-res:
+		return err
+	case <-s.done:
+		return errStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Read runs fn on the state once the leader has confirmed it still leads
+// and has applied everything committed when the read was asked: what fn
+// sees includes every write acknowledged before.
+func (s *Server) Read(ctx context.Context, fn func(*State)) error {
+	for {
+		res := make(chan error, 1)
+		if err := s.do(ctx, func() {
+			s.nextRead++
+			id := s.nextRead
+			if err := s.node.ReadIndex(id); err != nil {
+				res <- err
+				return
+			}
+			s.reads[id] = pendingRead{fn, res}
+		}); err != nil {
+			return err
+		}
+		var err error
+		select {
+		case err = <-res:
+		case <-s.done:
+			return errStopped
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if !errors.Is(err, raft.ErrNotReady) {
+			return err
+		}
+		// A new leader: wait for its first entry to commit.
+		select {
+		case <-time.After(s.cfg.Tick):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Status is this replica's view, which may be stale: for display, not for
+// decisions.
+func (s *Server) Status() raft.Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status
+}
+
+// LeaderURL is where this replica believes the leader is, or "".
+func (s *Server) LeaderURL() string { return s.cfg.Peers[s.Status().Lead] }
+
+func (s *Server) send(ms []raft.Message) {
+	by := map[uint64][]raft.Message{}
+	for _, m := range ms {
+		by[m.To] = append(by[m.To], m)
+	}
+	for to, batch := range by {
+		if p, ok := s.peers[to]; ok {
+			p.send(batch)
+		}
+	}
+}
+
+// sender posts one peer's messages, a batch at a time. Raft copes with any
+// message lost, so a peer too slow to keep up loses some, rather than
+// holding up the loop.
+type sender struct {
+	url, token string
+	http       *http.Client
+	ch         chan []raft.Message
+	done       chan struct{}
+}
+
+func newSender(url, token string, client *http.Client) *sender {
+	p := &sender{url: url, token: token, http: client, ch: make(chan []raft.Message, 256), done: make(chan struct{})}
+	go p.run()
+	return p
+}
+
+func (p *sender) send(ms []raft.Message) {
+	select {
+	case p.ch <- ms:
+	default:
+	}
+}
+
+func (p *sender) close() {
+	close(p.ch)
+	<-p.done
+}
+
+func (p *sender) run() {
+	defer close(p.done)
+	for batch := range p.ch {
+		// Whatever else is waiting goes in the same request.
+	more:
+		for len(batch) < 1024 {
+			select {
+			case b, ok := <-p.ch:
+				if !ok {
+					break more
+				}
+				batch = append(batch, b...)
+			default:
+				break more
+			}
+		}
+		body, err := json.Marshal(batch)
+		if err != nil {
+			continue
+		}
+		req, err := http.NewRequest(http.MethodPost, p.url+"/v1/raft", bytes.NewReader(body))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Authorization", "Bearer "+p.token)
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := p.http.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+}
+
+// authorized checks the cluster token, in constant time.
+func authorized(r *http.Request, token string) bool {
+	const prefix = "Bearer "
+	got := r.Header.Get("Authorization")
+	return len(got) > len(prefix) && got[:len(prefix)] == prefix &&
+		subtle.ConstantTimeCompare([]byte(got[len(prefix):]), []byte(token)) == 1
+}

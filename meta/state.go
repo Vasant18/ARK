@@ -1,0 +1,173 @@
+// Package meta is the cluster's metadata, kept by Raft: which storage nodes
+// there are and how they are, and which backups exist. Every change is a
+// command in the Raft log, applied by every replica in the same order, so
+// all replicas hold the same state.
+package meta
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/vaultmesh/place"
+)
+
+// Health is how a storage node is, as the leader judges from heartbeats.
+type Health string
+
+const (
+	Alive   Health = "alive"
+	Suspect Health = "suspect" // silent a while: still placed, not written to
+	Dead    Health = "dead"    // silent too long: no longer placed
+)
+
+// Member is a storage node.
+type Member struct {
+	ID     string    `json:"id"`
+	URL    string    `json:"url"`
+	Health Health    `json:"health"`
+	Since  time.Time `json:"since"` // when it last changed health
+}
+
+// Backup is one backup in the catalog: its manifest, in a named set.
+type Backup struct {
+	Set   string     `json:"set"`
+	ID    chunk.Hash `json:"id"`
+	At    time.Time  `json:"at"`
+	Files int        `json:"files"`
+	Bytes int64      `json:"bytes"`
+}
+
+// Command is one change. Each is idempotent: one applied twice changes
+// nothing the second time, so a client that cannot tell whether its
+// proposal took effect can simply send it again.
+type Command struct {
+	Op     string    `json:"op"`
+	At     time.Time `json:"at"` // stamped by the proposer: apply reads no clock
+	Member *Member   `json:"member,omitempty"`
+	Backup *Backup   `json:"backup,omitempty"`
+}
+
+const (
+	OpAddMember = "add-member"
+	OpSetHealth = "set-health"
+	OpBackup    = "backup"
+)
+
+// State is what the commands build.
+type State struct {
+	Members map[string]*Member   `json:"members"`
+	Backups map[string][]*Backup `json:"backups"` // by set, oldest first
+}
+
+// NewState is an empty cluster.
+func NewState() *State {
+	return &State{Members: map[string]*Member{}, Backups: map[string][]*Backup{}}
+}
+
+// ErrRefused is a command the state machine turned down; every replica
+// turns it down alike.
+var ErrRefused = errors.New("refused")
+
+// Apply carries out one command and says what came of it.
+func (s *State) Apply(data []byte) error {
+	var c Command
+	if err := json.Unmarshal(data, &c); err != nil {
+		return fmt.Errorf("%w: not a command: %v", ErrRefused, err)
+	}
+	switch c.Op {
+	case OpAddMember:
+		m := c.Member
+		if m == nil || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil {
+			return fmt.Errorf("%w: a member needs an id of lowercase letters, digits and dashes, and a URL", ErrRefused)
+		}
+		if old, ok := s.Members[m.ID]; ok {
+			if old.URL != m.URL {
+				return fmt.Errorf("%w: member %s is at %s already", ErrRefused, m.ID, old.URL)
+			}
+			return nil
+		}
+		s.Members[m.ID] = &Member{ID: m.ID, URL: m.URL, Health: Alive, Since: c.At}
+	case OpSetHealth:
+		m := c.Member
+		if m == nil {
+			return fmt.Errorf("%w: no member", ErrRefused)
+		}
+		old, ok := s.Members[m.ID]
+		switch {
+		case !ok:
+			return fmt.Errorf("%w: no member %s", ErrRefused, m.ID)
+		case m.Health != Alive && m.Health != Suspect && m.Health != Dead:
+			return fmt.Errorf("%w: health %q", ErrRefused, m.Health)
+		case old.Health != m.Health:
+			old.Health, old.Since = m.Health, c.At
+		}
+	case OpBackup:
+		b := c.Backup
+		if b == nil || !validSet(b.Set) || b.ID.IsZero() {
+			return fmt.Errorf("%w: a backup needs a set name and a manifest", ErrRefused)
+		}
+		for _, have := range s.Backups[b.Set] {
+			if have.ID == b.ID {
+				return nil
+			}
+		}
+		nb := *b
+		nb.At = c.At
+		s.Backups[b.Set] = append(s.Backups[b.Set], &nb)
+	default:
+		return fmt.Errorf("%w: op %q", ErrRefused, c.Op)
+	}
+	return nil
+}
+
+func validSet(name string) bool {
+	return name != "" && len(name) <= 128 && !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f })
+}
+
+// MemberList is the members, by id.
+func (s *State) MemberList() []Member {
+	var out []Member
+	for _, id := range slices.Sorted(maps.Keys(s.Members)) {
+		out = append(out, *s.Members[id])
+	}
+	return out
+}
+
+// BackupList is a set's backups, oldest first, or every set's if set is
+// empty.
+func (s *State) BackupList(set string) []Backup {
+	var out []Backup
+	for _, name := range slices.Sorted(maps.Keys(s.Backups)) {
+		if set != "" && name != set {
+			continue
+		}
+		for _, b := range s.Backups[name] {
+			out = append(out, *b)
+		}
+	}
+	return out
+}
+
+// Snapshot encodes the state.
+func (s *State) Snapshot() ([]byte, error) { return json.Marshal(s) }
+
+// Restore decodes a snapshot.
+func Restore(data []byte) (*State, error) {
+	s := NewState()
+	if err := json.Unmarshal(data, s); err != nil {
+		return nil, fmt.Errorf("meta: a snapshot that does not decode: %w", err)
+	}
+	if s.Members == nil {
+		s.Members = map[string]*Member{}
+	}
+	if s.Backups == nil {
+		s.Backups = map[string][]*Backup{}
+	}
+	return s, nil
+}

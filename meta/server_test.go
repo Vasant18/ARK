@@ -1,0 +1,281 @@
+package meta
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/vaultmesh/raft"
+)
+
+const token = "a-cluster-token-for-tests"
+
+// replica is one metadata replica on a fixed address, which a test can
+// crash and start again from its log.
+type replica struct {
+	id  uint64
+	dir string
+	cfg Config
+	srv atomic.Pointer[Server]
+	ts  *httptest.Server
+}
+
+type metaCluster struct {
+	t  *testing.T
+	rs []*replica
+}
+
+func newMetaCluster(t *testing.T, n int, compact uint64) *metaCluster {
+	t.Helper()
+	c := &metaCluster{t: t}
+	peers := map[uint64]string{}
+	for i := range n {
+		r := &replica{id: uint64(i + 1), dir: t.TempDir()}
+		r.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			s := r.srv.Load()
+			if s == nil {
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+				return
+			}
+			s.Handler().ServeHTTP(w, req)
+		}))
+		t.Cleanup(r.ts.Close)
+		peers[r.id] = r.ts.URL
+		c.rs = append(c.rs, r)
+	}
+	for _, r := range c.rs {
+		r.cfg = Config{ID: r.id, Peers: peers, Dir: r.dir, Token: token, Tick: 20 * time.Millisecond, CompactEvery: compact}
+		c.start(r)
+	}
+	t.Cleanup(func() {
+		for _, r := range c.rs {
+			c.crash(r)
+		}
+	})
+	return c
+}
+
+func (c *metaCluster) start(r *replica) {
+	c.t.Helper()
+	s, err := Open(r.cfg)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	r.srv.Store(s)
+}
+
+func (c *metaCluster) crash(r *replica) {
+	if s := r.srv.Swap(nil); s != nil {
+		s.Close()
+	}
+}
+
+func (c *metaCluster) client() *Client {
+	var urls []string
+	for _, r := range c.rs {
+		urls = append(urls, r.ts.URL)
+	}
+	return NewClient(urls, token)
+}
+
+// leader waits for a replica to lead.
+func (c *metaCluster) leader() *replica {
+	c.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for _, r := range c.rs {
+			if s := r.srv.Load(); s != nil && s.Status().State == raft.Leader {
+				return r
+			}
+		}
+	}
+	c.t.Fatal("no leader within 10 s")
+	return nil
+}
+
+func ctx(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func backup(set string, i int) Backup {
+	return Backup{Set: set, ID: chunk.Sum(fmt.Appendf(nil, "manifest %d", i)), Files: i}
+}
+
+func TestAClusterElectsAndKeepsTheCatalog(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	cl := c.client()
+	for i := range 3 {
+		must(t, cl.AddMember(ctx(t), fmt.Sprintf("n%d", i), fmt.Sprintf("http://10.0.0.%d:7600", i)))
+	}
+	must(t, cl.RecordBackup(ctx(t), backup("laptop", 1)))
+	ms, err := cl.Members(ctx(t))
+	must(t, err)
+	if len(ms) != 3 || ms[2].ID != "n2" || ms[2].Health != Alive {
+		t.Fatalf("%+v", ms)
+	}
+	bs, err := cl.Backups(ctx(t), "laptop")
+	must(t, err)
+	if len(bs) != 1 || bs[0].Files != 1 || bs[0].At.IsZero() {
+		t.Fatalf("%+v", bs)
+	}
+	// Asked first, a follower points to the leader, and the client follows.
+	lead := c.leader()
+	var follower *replica
+	for _, r := range c.rs {
+		if r != lead {
+			follower = r
+		}
+	}
+	direct := NewClient([]string{follower.ts.URL, lead.ts.URL}, token)
+	must(t, direct.RecordBackup(ctx(t), backup("laptop", 2)))
+}
+
+// Members and backups survive the leader crashing; a new leader takes
+// writes, and the old one, started again from its log, catches up.
+func TestTheMetadataSurvivesALeaderCrash(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	cl := c.client()
+	must(t, cl.AddMember(ctx(t), "n1", "http://a"))
+	for i := range 10 {
+		must(t, cl.RecordBackup(ctx(t), backup("s", i)))
+	}
+	old := c.leader()
+	c.crash(old)
+	must(t, cl.RecordBackup(ctx(t), backup("s", 10)))
+	if c.leader() == old {
+		t.Fatal("the crashed replica still leads")
+	}
+	bs, err := cl.Backups(ctx(t), "s")
+	must(t, err)
+	if len(bs) != 11 {
+		t.Fatalf("%d backups after the leader crashed", len(bs))
+	}
+	c.start(old)
+	want := c.leader().srv.Load().Status().Commit
+	for deadline := time.Now().Add(10 * time.Second); old.srv.Load().Status().Applied < want; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the restarted replica applied %d of %d", old.srv.Load().Status().Applied, want)
+		}
+	}
+	got := make(chan int, 1)
+	s := old.srv.Load()
+	must(t, s.do(ctx(t), func() { got <- len(s.state.BackupList("s")) }))
+	if n := <-got; n != 11 {
+		t.Fatalf("the restarted replica has %d backups", n)
+	}
+}
+
+// A replica down while the others compacted their logs catches up from a
+// snapshot.
+func TestALaggingReplicaCatchesUpFromASnapshot(t *testing.T) {
+	c := newMetaCluster(t, 3, 20)
+	cl := c.client()
+	lead := c.leader()
+	var down *replica
+	for _, r := range c.rs {
+		if r != lead {
+			down = r
+			break
+		}
+	}
+	c.crash(down)
+	for i := range 80 {
+		must(t, cl.RecordBackup(ctx(t), backup("s", i)))
+	}
+	if c.leader().srv.Load().Status().SnapshotIndex == 0 {
+		t.Fatal("the leader never compacted")
+	}
+	c.start(down)
+	want := c.leader().srv.Load().Status().Commit
+	for deadline := time.Now().Add(10 * time.Second); down.srv.Load().Status().Applied < want; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("applied %d of %d", down.srv.Load().Status().Applied, want)
+		}
+	}
+	got := make(chan int, 1)
+	s := down.srv.Load()
+	must(t, s.do(ctx(t), func() { got <- len(s.state.BackupList("s")) }))
+	if n := <-got; n != 80 {
+		t.Fatalf("%d backups after catching up", n)
+	}
+}
+
+// A read sees every write acknowledged before it.
+func TestAReadSeesEveryWriteBeforeIt(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	cl := c.client()
+	for i := range 30 {
+		must(t, cl.RecordBackup(ctx(t), backup("s", i)))
+		bs, err := cl.Backups(ctx(t), "s")
+		must(t, err)
+		if len(bs) != i+1 {
+			t.Fatalf("after write %d a read saw %d", i, len(bs))
+		}
+	}
+}
+
+func TestARefusedCommandIsAConflict(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	cl := c.client()
+	must(t, cl.AddMember(ctx(t), "n1", "http://a"))
+	must(t, cl.AddMember(ctx(t), "n1", "http://a")) // the same again is fine
+	if err := cl.AddMember(ctx(t), "n1", "http://b"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// Without the token, nothing: not the catalog, and not Raft, where a
+// forged message could otherwise cast votes.
+func TestTheTokenIsNeeded(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	for _, path := range []string{"/v1/meta/members", "/v1/meta/status"} {
+		resp, err := http.Get(c.rs[0].ts.URL + path)
+		must(t, err)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: %d", path, resp.StatusCode)
+		}
+	}
+	resp, err := http.Post(c.rs[0].ts.URL+"/v1/raft", "application/json", strings.NewReader(`[{"type":0,"from":2,"to":1,"term":99}]`))
+	must(t, err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("raft without a token: %d", resp.StatusCode)
+	}
+}
+
+// A replica's word on where the leader is does not send the token to an
+// address the client was not given.
+func TestALeaderHintElsewhereIsNotFollowed(t *testing.T) {
+	var got atomic.Int32
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got.Add(1) }))
+	defer evil.Close()
+	liar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusMisdirectedRequest, NotLeader{Error: "not me", Leader: evil.URL})
+	}))
+	defer liar.Close()
+	short, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := NewClient([]string{liar.URL}, token).Members(short); err == nil {
+		t.Fatal("a liar's hint answered")
+	}
+	if got.Load() != 0 {
+		t.Fatalf("the token went to the address a replica named: %d requests", got.Load())
+	}
+}
