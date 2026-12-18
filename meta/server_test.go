@@ -1,14 +1,17 @@
 package meta
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -344,5 +347,44 @@ func TestALeaderHintElsewhereIsNotFollowed(t *testing.T) {
 	}
 	if got.Load() != 0 {
 		t.Fatalf("the token went to the address a replica named: %d requests", got.Load())
+	}
+}
+
+// refusedUnread sends, over a bare connection, headers announcing a large
+// body, and two bytes of it, then waits for an answer. A server that reads
+// the body before answering never answers; one that checks the claim
+// first answers at once.
+func refusedUnread(t *testing.T, addr, header string) int {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	must(t, err)
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /v1/raft HTTP/1.1\r\nHost: x\r\nContent-Length: 100000000\r\n")
+	if header != "" {
+		fmt.Fprintf(conn, "%s: %s\r\n", raftHeader, header)
+	}
+	fmt.Fprintf(conn, "\r\n[{")
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer while the body was still coming: %v", err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// A batch without a good claim is refused before its body is read.
+func TestAnUnsignedBatchIsRefusedUnread(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	addr := c.rs[0].ts.Listener.Addr().String()
+	for what, header := range map[string]string{
+		"none":        "",
+		"a stranger":  "99 " + fmt.Sprint(time.Now().Unix()) + " " + strings.Repeat("A", 86) + "==",
+		"from itself": "1 " + fmt.Sprint(time.Now().Unix()) + " " + strings.Repeat("A", 86) + "==",
+		"long ago":    "2 1 " + strings.Repeat("A", 86) + "==",
+	} {
+		if got := refusedUnread(t, addr, header); got != http.StatusUnauthorized {
+			t.Errorf("%s: %d", what, got)
+		}
 	}
 }

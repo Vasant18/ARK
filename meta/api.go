@@ -83,17 +83,38 @@ func timeout(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), 10*time.Second)
 }
 
+// maxRaftBody bounds a batch, snapshots included; unverified bodies read at
+// once are bounded by Server.verifying.
+const maxRaftBody = 16 << 20
+
 func (s *Server) raftIn(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
+	refuse := func() {
+		reply(w, http.StatusUnauthorized, map[string]string{"error": "raft messages must be signed by the replica they are from"})
+	}
+	c, err := parseClaim(r.Header.Get(raftHeader), s.cfg.PeerKeys, s.cfg.ID, time.Now())
+	if err != nil {
+		refuse()
+		return
+	}
+	select {
+	case s.verifying <- struct{}{}:
+		defer func() { <-s.verifying }()
+	case <-time.After(time.Second):
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "too many batches being checked"})
+		return
+	case <-r.Context().Done():
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRaftBody))
 	if err != nil {
 		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
 		return
 	}
-	from, err := verify(r.Header.Get(raftHeader), s.cfg.PeerKeys, s.cfg.ID, time.Now(), body)
-	if err != nil || from == s.cfg.ID {
-		reply(w, http.StatusUnauthorized, map[string]string{"error": "raft messages must be signed by the replica they are from"})
+	if c.verify(s.cfg.PeerKeys, s.cfg.ID, body) != nil {
+		refuse()
 		return
 	}
+	from := c.from
 	var ms []raft.Message
 	if err := json.Unmarshal(body, &ms); err != nil {
 		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

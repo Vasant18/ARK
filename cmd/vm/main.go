@@ -1,11 +1,12 @@
 // vm backs up files to VaultMesh and restores them.
 //
-//	export VAULTMESH_NODES=a=http://10.0.0.1:7600,b=http://10.0.0.2:7600,c=http://10.0.0.3:7600
+//	export VAULTMESH_META=http://10.0.0.1:7600,http://10.0.0.2:7600,http://10.0.0.3:7600
 //	export VAULTMESH_TOKEN=...
-//	vm put ~/project          # prints the backup's id
-//	vm ls ID                  # its files
-//	vm get ID /tmp/restored   # restores into a new directory
-//	vm status
+//	vm member add n1 http://10.0.0.1:7600
+//	vm put -set laptop ~/project   # prints the backup's id, and records it
+//	vm backups laptop
+//	vm get ID /tmp/restored         # restores into a new directory
+//	vm members                      # the nodes, and how the leader sees them
 package main
 
 import (
@@ -14,49 +15,62 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Vasant18/vaultmesh/chunk"
 	"github.com/Vasant18/vaultmesh/client"
 	"github.com/Vasant18/vaultmesh/manifest"
+	"github.com/Vasant18/vaultmesh/meta"
 	"github.com/Vasant18/vaultmesh/place"
 )
 
-const usage = `usage: vm [-nodes ID=URL,...] [-replicas R] [-writes W] <command>
+const usage = `usage: vm [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-writes W] <command>
 
-  put PATH       back up a file or directory; prints the backup's id
-  ls ID          list a backup's files
-  get ID DEST    restore a backup into DEST, which must not exist
-  status         every node's counts and last scrub
+  put [-set NAME] PATH   back up a file or directory; prints the backup's id,
+                         and records it in the catalog if there is metadata
+  ls ID                  list a backup's files
+  get ID DEST            restore a backup into DEST, which must not exist
+  backups [SET]          the catalog, or one set of it
+  members                the storage nodes, and how the leader sees them
+  member add ID URL      add a storage node
+  status                 every node's counts and last scrub
 
-The nodes come from -nodes or VAULTMESH_NODES, the token from
-VAULTMESH_TOKEN. Each chunk is kept on R nodes (3, or all if fewer), and a
-write needs W of them (2, or R if less).
+With metadata (-meta or VAULTMESH_META: the metadata replicas), the storage
+nodes come from it: dead ones are left out, and suspect ones are read from
+but not written to. Without it, they come from -nodes or VAULTMESH_NODES.
+The token comes from VAULTMESH_TOKEN. Each chunk is kept on R nodes (3, or
+all if fewer), and a write needs W of them (2, or R if less).
 `
 
+type env struct {
+	token   string
+	nodes   string
+	meta    *meta.Client
+	r, w    int
+	cluster *client.Cluster
+}
+
 func main() {
-	nodes := flag.String("nodes", os.Getenv("VAULTMESH_NODES"), "the storage nodes, as id=url,...")
+	metaURLs := flag.String("meta", os.Getenv("VAULTMESH_META"), "the metadata replicas, as url,...")
+	nodes := flag.String("nodes", os.Getenv("VAULTMESH_NODES"), "the storage nodes, as id=url,..., when there is no metadata")
 	r := flag.Int("replicas", 3, "copies of each chunk")
 	w := flag.Int("writes", 2, "copies a write needs")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
-	if *nodes == "" || flag.NArg() == 0 {
+	if (*nodes == "" && *metaURLs == "") || flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	err := func() error {
-		ms, err := members(*nodes)
-		if err != nil {
-			return err
-		}
-		c, err := client.NewCluster(ms, os.Getenv("VAULTMESH_TOKEN"), min(*r, len(ms)), min(*w, *r, len(ms)))
-		if err != nil {
-			return err
-		}
-		return run(context.Background(), c, flag.Arg(0), flag.Args()[1:])
-	}()
-	if err != nil {
+	e := &env{token: os.Getenv("VAULTMESH_TOKEN"), nodes: *nodes, r: *r, w: *w}
+	if *metaURLs != "" {
+		e.meta = meta.NewClient(strings.Split(*metaURLs, ","), e.token)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
+	defer cancel()
+	if err := e.run(ctx, flag.Arg(0), flag.Args()[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, clean("vm: "+err.Error()))
 		os.Exit(1)
 	}
@@ -75,10 +89,68 @@ func members(s string) ([]place.Member, error) {
 	return ms, place.Check(ms)
 }
 
-func run(ctx context.Context, n *client.Cluster, cmd string, args []string) error {
+// chunks is the cluster to store and read chunks in: from the metadata if
+// there is any, else from the node list.
+func (e *env) chunks(ctx context.Context) (*client.Cluster, error) {
+	if e.cluster != nil {
+		return e.cluster, nil
+	}
+	var ms []place.Member
+	var avoid []string
+	if e.meta != nil {
+		all, err := e.meta.Members(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range all {
+			switch m.Health {
+			case meta.Dead:
+				continue
+			case meta.Suspect:
+				avoid = append(avoid, m.ID)
+			}
+			ms = append(ms, place.Member{ID: m.ID, URL: m.URL})
+		}
+		if len(ms) == 0 {
+			return nil, fmt.Errorf("the metadata lists no live storage node: add some with vm member add")
+		}
+	} else {
+		var err error
+		if ms, err = members(e.nodes); err != nil {
+			return nil, err
+		}
+	}
+	c, err := client.NewCluster(ms, e.token, min(e.r, len(ms)), min(e.w, e.r, len(ms)))
+	if err != nil {
+		return nil, err
+	}
+	c.Avoid(avoid...)
+	e.cluster = c
+	return c, nil
+}
+
+func (e *env) needMeta(cmd string) error {
+	if e.meta == nil {
+		return fmt.Errorf("%s needs the metadata: set -meta or VAULTMESH_META", cmd)
+	}
+	return nil
+}
+
+func (e *env) run(ctx context.Context, cmd string, args []string) error {
 	switch {
-	case cmd == "put" && len(args) == 1:
-		b, err := client.Put(ctx, n, args[0])
+	case cmd == "put":
+		fs := flag.NewFlagSet("put", flag.ExitOnError)
+		set := fs.String("set", "", "the set to record the backup in; the path's name if unset")
+		fs.Parse(args)
+		if fs.NArg() != 1 {
+			return fmt.Errorf("put takes one path")
+		}
+		c, err := e.chunks(ctx)
+		if err != nil {
+			return err
+		}
+		src := fs.Arg(0)
+		b, err := client.Put(ctx, c, src)
 		if err != nil {
 			return err
 		}
@@ -86,8 +158,71 @@ func run(ctx context.Context, n *client.Cluster, cmd string, args []string) erro
 			fmt.Fprintln(os.Stderr, clean("skipped (not a file or directory): "+s))
 		}
 		fmt.Printf("%d files, %d bytes in %d chunks (%d distinct); sent %d chunks, %d bytes, each to %d nodes (%d needed)\n",
-			b.Files, b.Bytes, b.Chunks, b.Unique, b.Sent, b.SentSize, n.Replicas(), n.Writes())
+			b.Files, b.Bytes, b.Chunks, b.Unique, b.Sent, b.SentSize, c.Replicas(), c.Writes())
+		if e.meta != nil {
+			name := *set
+			if name == "" {
+				abs, _ := filepath.Abs(src)
+				name = filepath.Base(abs)
+			}
+			if err := e.meta.RecordBackup(ctx, meta.Backup{Set: name, ID: b.ID, Files: b.Files, Bytes: b.Bytes}); err != nil {
+				return fmt.Errorf("stored as %s, but not recorded in the catalog: %w", b.ID, err)
+			}
+			fmt.Println(clean("recorded in set " + name))
+		}
 		fmt.Println(b.ID)
+		return nil
+	case cmd == "backups" && len(args) <= 1:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		set := ""
+		if len(args) == 1 {
+			set = args[0]
+		}
+		bs, err := e.meta.Backups(ctx, set)
+		if err != nil {
+			return err
+		}
+		for _, b := range bs {
+			fmt.Println(clean(fmt.Sprintf("%-20s %s  %s  %d files, %d bytes", b.Set, b.At.Local().Format(time.DateTime), b.ID, b.Files, b.Bytes)))
+		}
+		return nil
+	case cmd == "members" && len(args) == 0:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		seen, err := e.meta.Health(ctx)
+		if err != nil {
+			return err
+		}
+		for _, m := range seen {
+			line := fmt.Sprintf("%-12s %-8s since %s  silent %-8s %s", m.ID, m.Health, m.Since.Local().Format(time.DateTime), m.SilentFor, m.URL)
+			if m.Stats != nil {
+				line += fmt.Sprintf("  %d chunks, %d bytes, %d quarantined", m.Stats.Chunks, m.Stats.Bytes, m.Stats.Quarantined)
+			}
+			fmt.Println(clean(line))
+		}
+		return nil
+	case cmd == "member" && len(args) == 3 && args[0] == "add":
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		if err := e.meta.AddMember(ctx, args[1], args[2]); err != nil {
+			return err
+		}
+		fmt.Println(clean("added " + args[1]))
+		return nil
+	}
+	n, err := e.chunks(ctx)
+	if err != nil {
+		return err
+	}
+	return run(ctx, n, cmd, args)
+}
+
+func run(ctx context.Context, n *client.Cluster, cmd string, args []string) error {
+	switch {
 	case cmd == "ls" && len(args) == 1:
 		id, err := chunk.ParseHash(args[0])
 		if err != nil {

@@ -77,6 +77,9 @@ type Server struct {
 	peers  map[uint64]*sender
 	broken atomic.Pointer[error]
 	det    *detector
+	// verifying holds a slot for each Raft batch being read before its
+	// signature can be checked.
+	verifying chan struct{}
 
 	detectDone sync.WaitGroup
 
@@ -150,7 +153,7 @@ func Open(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, wal: wal, node: node, state: NewState(), in: make(chan raft.Message, 1024), ops: make(chan func()),
 		stop: make(chan struct{}), done: make(chan struct{}), peers: map[uint64]*sender{},
 		waiting: map[uint64]waiter{}, reads: map[uint64]pendingRead{},
-		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}}
+		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}, verifying: make(chan struct{}, 4)}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for id, url := range cfg.Peers {
 		if id != cfg.ID {

@@ -21,6 +21,7 @@ type Cluster struct {
 	members []place.Member
 	nodes   map[string]*Node
 	r, w    int
+	avoid   map[string]bool
 	// Timeout bounds each call to a node, so a hung node costs a timeout,
 	// not a stalled backup.
 	Timeout time.Duration
@@ -35,11 +36,19 @@ func NewCluster(ms []place.Member, token string, r, w int) (*Cluster, error) {
 	if w < 1 || w > r || r > len(ms) {
 		return nil, fmt.Errorf("need 1 ≤ writes (%d) ≤ replicas (%d) ≤ members (%d)", w, r, len(ms))
 	}
-	c := &Cluster{members: ms, nodes: map[string]*Node{}, r: r, w: w, Timeout: 30 * time.Second}
+	c := &Cluster{members: ms, nodes: map[string]*Node{}, r: r, w: w, avoid: map[string]bool{}, Timeout: 30 * time.Second}
 	for _, m := range ms {
 		c.nodes[m.ID] = NewNode(m.URL, token)
 	}
 	return c, nil
+}
+
+// Avoid marks members not to write to, such as those the leader suspects:
+// they stay in the ranking, and are read from, so placement does not move.
+func (c *Cluster) Avoid(ids ...string) {
+	for _, id := range ids {
+		c.avoid[id] = true
+	}
 }
 
 // Replicas and Writes are R and W.
@@ -81,6 +90,12 @@ func (c *Cluster) Put(ctx context.Context, h chunk.Hash, data []byte) error {
 	var failed []string
 	stored := 0
 	put := func(m place.Member) {
+		if c.avoid[m.ID] {
+			mu.Lock()
+			failed = append(failed, m.ID+": avoided")
+			mu.Unlock()
+			return
+		}
 		ctx, cancel := c.call(ctx)
 		defer cancel()
 		err := c.nodes[m.ID].Put(ctx, h, data)

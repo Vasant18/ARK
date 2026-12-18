@@ -16,7 +16,7 @@ architecture, the threat model and the plan.
 | M0 | Chunker, manifests, one storage node over HTTP, scrubber, `vm put/get` | done |
 | M1 | Placement and replication across a static cluster | done |
 | M2 | Raft, with a simulation tester | done |
-| M3 | Metadata on Raft; failure detection | |
+| M3 | Metadata on Raft; failure detection | done |
 | M4 | Repair, rebalance, chaos test | |
 | M5 | Locks, retention, GC | |
 | M6 | Hardening and numbers | |
@@ -65,10 +65,60 @@ export VAULTMESH_NODES=a=http://127.0.0.1:7601,b=http://127.0.0.1:7602,c=http://
   storing a chunk a node has costs nothing. Repairing copies without a
   backup running comes in M4.
 
+## Metadata (`meta/`)
+
+Which nodes there are and how they are, and which backups exist, are kept
+by three or five of the nodes, replicated by Raft.
+
+```
+vmnode -gen-raft-key raft.key              # each replica's key; prints the public half
+vmnode -dir D -listen ADDR -id n1 -meta URL1,URL2,URL3 \
+  -raft-id 1 -raft-key raft.key -raft-dir D/raft -raft-peers 1=URL1,2=URL2,3=URL3 -raft-keys 1=HEX1,2=HEX2,3=HEX3
+export VAULTMESH_META=URL1,URL2,URL3
+vm member add n1 URL1                      # a node joins only when added
+vm put -set laptop ~/src                   # stored, and recorded in the catalog
+vm backups laptop
+vm members                                 # health, silence, what each last reported
+```
+
+- **One loop owns each replica's Raft node.** It ticks, steps, saves to the
+  WAL, sends, applies, then answers the writes and reads waiting on what
+  was applied. A write is answered once applied in the term it was
+  proposed in, a read once ReadIndex confirms it. Every command is
+  idempotent and stamped with the proposer's time, so a client that cannot
+  tell whether a write took effect sends it again, and every replica
+  computes the same state.
+- **A replica that does not lead answers 421 with the leader's address.**
+  The client follows it, but only to a replica it was given, so the token
+  goes nowhere an answer names.
+- **Replicas sign what they send each other.** The cluster token, which
+  every client and node holds, cannot speak Raft. Each replica has an
+  Ed25519 key and signs each batch over its sender, receiver, time and
+  body. A replica takes a batch only if it verifies against the sender's
+  public key, within a minute, and keeps only the messages that sender
+  sent, so a replica broken into speaks only as itself. The claim is
+  checked before the body is read, and at most four unverified bodies are
+  read at once. A restored snapshot is held to what `Apply` lets in.
+- **Failure detection.** Every node sends the leader a heartbeat each
+  second. When each was last heard stays in the leader's memory; only a
+  change of health goes through Raft. A node turns suspect after 5 s of
+  silence and dead after 30 s, and alive when heard again. A new leader
+  gives every node a full window before judging it, so a failover kills no
+  live node. Heartbeats count only from nodes an operator added.
+- **Clients follow health.** With `VAULTMESH_META`, `vm` takes the nodes
+  from the metadata: dead ones are left out of placement, and suspect ones
+  are read from but not written to, so placement does not move for a blip.
+- **Tested:**
+  - three replicas over HTTP with their logs on disk: a leader crash, a
+    replica catching up from a snapshot, reads after writes, refused
+    commands, forged and unsigned Raft traffic;
+  - a node going silent: suspect, then dead, then alive again; a failover
+    that kills no live node;
+  - `scripts/meta.sh`: five real processes, killed with `kill -9`.
+
 ## Raft (`raft/`)
 
-The metadata in M3 rests on Raft, implemented here and not yet wired into
-the nodes.
+The metadata rests on Raft, implemented here.
 
 - **A deterministic core.** No goroutines, clock or network: the caller
   drives a node with `Tick` and `Step`, and carries out what `Ready` asks.
@@ -183,6 +233,7 @@ load:
 go test ./...
 scripts/e2e.sh DIR       # one node: back up DIR, restore, compare, damage a chunk
 scripts/cluster.sh DIR   # five nodes, killed with kill -9 two at a time
+scripts/meta.sh DIR      # five nodes with metadata: a node and the leader killed
 ```
 
 Offline, no network.

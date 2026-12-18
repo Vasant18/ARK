@@ -40,29 +40,43 @@ func sign(key ed25519.PrivateKey, from, to uint64, at time.Time, body []byte) st
 	return fmt.Sprintf("%d %d %s", from, at.Unix(), base64.StdEncoding.EncodeToString(sig))
 }
 
-// verify returns the replica a batch for to came from, if it is signed by
-// that replica's key, now enough.
-func verify(header string, keys map[uint64]ed25519.PublicKey, to uint64, now time.Time, body []byte) (uint64, error) {
+// claim is what a batch's header says: who sent it, when, and the
+// signature to check once the body is read.
+type claim struct {
+	from uint64
+	at   int64
+	sig  []byte
+}
+
+// parseClaim checks all of a header that needs no body: three fields, a
+// peer other than self, signed near now. A batch failing any of it is
+// refused before its body is read.
+func parseClaim(header string, keys map[uint64]ed25519.PublicKey, self uint64, now time.Time) (claim, error) {
+	var c claim
 	parts := strings.Fields(header)
 	if len(parts) != 3 {
-		return 0, errors.New("no signature")
+		return c, errors.New("no signature")
 	}
 	from, err1 := strconv.ParseUint(parts[0], 10, 64)
 	at, err2 := strconv.ParseInt(parts[1], 10, 64)
 	sig, err3 := base64.StdEncoding.DecodeString(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil {
-		return 0, errors.New("a malformed signature")
-	}
-	key, ok := keys[from]
 	switch {
-	case !ok:
-		return 0, fmt.Errorf("replica %d is not a peer", from)
+	case err1 != nil || err2 != nil || err3 != nil || len(sig) != ed25519.SignatureSize:
+		return c, errors.New("a malformed signature")
+	case keys[from] == nil || from == self:
+		return c, fmt.Errorf("replica %d is not a peer", from)
 	case now.Sub(time.Unix(at, 0)).Abs() > maxSkew:
-		return 0, errors.New("signed too long ago, or in the future")
-	case !ed25519.Verify(key, signed(from, to, at, body), sig):
-		return 0, fmt.Errorf("not signed by replica %d", from)
+		return c, errors.New("signed too long ago, or in the future")
 	}
-	return from, nil
+	return claim{from, at, sig}, nil
+}
+
+// verify checks the claim's signature over the body, for to.
+func (c claim) verify(keys map[uint64]ed25519.PublicKey, to uint64, body []byte) error {
+	if !ed25519.Verify(keys[c.from], signed(c.from, to, c.at, body), c.sig) {
+		return fmt.Errorf("not signed by replica %d", c.from)
+	}
+	return nil
 }
 
 // NewRaftKey makes a replica's key pair.

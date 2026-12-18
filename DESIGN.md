@@ -105,9 +105,12 @@ loss of a minority and every node sees it in the same order.
 
 ### Failure detection and repair (`repair/`)
 
-- **Heartbeats.** Nodes report to the leader every second, with their
-  inventory's digest. A node silent for 5 s is suspect (still placed, not
-  written to); after 30 s it is dead and its chunks are re-replicated.
+- **Heartbeats** (M3). Nodes report to the leader every second. A node
+  silent for 5 s is suspect (still placed, not written to); after 30 s it
+  is dead and leaves placement. When each node was last heard is the
+  leader's alone, never logged; only changes of health are. A new leader
+  starts every node's window afresh. Inventories ride on heartbeats in M4,
+  when repair needs them.
 - **Repair is anti-entropy.** The leader compares what each node should hold
   with what it reports. A missing copy is fetched by the node that should
   have it, from one that does, and checked on arrival. Under-replicated
@@ -142,6 +145,8 @@ loss of a minority and every node sees it in the same order.
 | A stolen admin or client token | Delete or shorten backups | Locked backups cannot be deleted or shortened by any call |
 | Root on one storage node | Destroy or alter its copies | Altered copies fail their hash; repair restores from the others |
 | A network partition | Split the cluster | Only the side with a Raft majority commits; the other side can still serve reads of chunks it holds |
+| A stolen cluster token | Speak Raft: forge votes, entries, a snapshot | Raft traffic is signed by each replica's own key; the token is not enough |
+| Root on one Raft node | Speak as the other replicas | It signs only as itself; a forged batch does not verify |
 | Root on a majority of the Raft nodes | Rewrite the metadata | Out of scope, stated plainly |
 
 ## Milestones

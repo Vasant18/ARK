@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -272,5 +273,37 @@ func TestABackupResendsAChunkShortOfWCopies(t *testing.T) {
 	must(t, err)
 	if again.Sent != 1 || len(holders(nodes, h)) != 3 {
 		t.Fatalf("sent %d; holders %v", again.Sent, holders(nodes, h))
+	}
+}
+
+// A node to avoid gets no writes, but is still read from: its copies are
+// as good as any.
+func TestAnAvoidedNodeIsReadNotWritten(t *testing.T) {
+	nodes, c := newCluster(t, 5)
+	c.Avoid(nodes[0].id)
+	ctx := context.Background()
+	src := smallTree(t)
+	b, err := Put(ctx, c, src)
+	must(t, err)
+	if n := nodes[0].st.Stats().Chunks; n != 0 {
+		t.Fatalf("the avoided node took %d chunks", n)
+	}
+	for _, h := range everyChunk(b) {
+		if got := holders(nodes, h); len(got) < 2 {
+			t.Fatalf("%s has %d copies", h, len(got))
+		}
+	}
+	// What it holds still serves: give it a copy, take every other node
+	// down, and the read comes from it.
+	h := b.Manifest.Entries[0].Chunks[0]
+	data, err := c.Get(ctx, h)
+	must(t, err)
+	_, err = nodes[0].st.Put(h, bytes.NewReader(data))
+	must(t, err)
+	for _, n := range nodes[1:] {
+		n.set(down)
+	}
+	if _, err := c.Get(ctx, h); err != nil {
+		t.Fatalf("a read from the avoided node: %v", err)
 	}
 }

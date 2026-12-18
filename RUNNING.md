@@ -10,18 +10,21 @@ network beyond loopback.
 | `go test ./...` | random free loopback ports (Go's `httptest`) | inside the test process, for each test only |
 | `scripts/e2e.sh` | `127.0.0.1:17600`, one node | until the script ends |
 | `scripts/cluster.sh` | `127.0.0.1:17611` to `17615`, five nodes | until the script ends |
+| `scripts/meta.sh` | `127.0.0.1:17621` to `17625`, five nodes, three of them metadata replicas | until the script ends |
 | `vmnode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
 
 Before a script, check its ports are free:
 
 ```
 lsof -nP -iTCP:17600 -sTCP:LISTEN
-for p in 17611 17612 17613 17614 17615; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
+for p in 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
 ```
 
-Both scripts kill their nodes and delete their temporary directory when
-they end, pass or fail. If one is killed itself, stop what it left with
-`pkill -f "vmnode -dir /tmp/"`.
+Every script kills its nodes and deletes its temporary directory when it
+ends, pass or fail. If a script is itself killed, stop what it left with
+`pkill -f 'vmnode -dir .*/tmp\.[A-Za-z0-9]*/node'`, which matches only the
+scripts' nodes, under `mktemp`'s directories, and never one started by
+hand.
 
 ## Unit and integration tests
 
@@ -70,6 +73,21 @@ exactly three. Kills nodes 2 and 4 and restores; brings them back, kills 1
 and 5, restores again. Writes a new backup with three nodes down, then
 restores it once they are back. Finally, with one node left, a backup must
 be refused.
+
+## Five nodes with metadata, killed with `kill -9`
+
+```
+scripts/meta.sh DIR
+```
+
+Five nodes; nodes 1 to 3 also run the metadata replicas, each with its own
+key. The script adds the nodes through the metadata, waits for all to be
+alive by their heartbeats, and backs up `DIR` into the catalog. It kills
+node 5 and waits for it to turn suspect (2 s of silence), then dead (5 s),
+and backs up something else without it. It kills whichever replica leads,
+checks another leads with the catalog whole, and restores both backups
+with two nodes down. It starts both again and waits for them to be alive.
+About 30 s.
 
 ## Trying it by hand
 
