@@ -15,7 +15,7 @@ architecture, the threat model and the plan.
 |---|---|---|
 | M0 | Chunker, manifests, one storage node over HTTP, scrubber, `vm put/get` | done |
 | M1 | Placement and replication across a static cluster | done |
-| M2 | Raft, with a simulation tester | |
+| M2 | Raft, with a simulation tester | done |
 | M3 | Metadata on Raft; failure detection | |
 | M4 | Repair, rebalance, chaos test | |
 | M5 | Locks, retention, GC | |
@@ -64,6 +64,63 @@ export VAULTMESH_NODES=a=http://127.0.0.1:7601,b=http://127.0.0.1:7602,c=http://
   it. With fewer, it is sent again, which puts the missing copies back;
   storing a chunk a node has costs nothing. Repairing copies without a
   backup running comes in M4.
+
+## Raft (`raft/`)
+
+The metadata in M3 rests on Raft, implemented here and not yet wired into
+the nodes.
+
+- **A deterministic core.** No goroutines, clock or network: the caller
+  drives a node with `Tick` and `Step`, and carries out what `Ready` asks.
+  It persists and syncs first, then sends, then applies, so a node never
+  promises what a crash could make it forget. The core covers election,
+  replication, a no-op from each new leader, and snapshots, which are sent
+  to followers too far behind.
+- **A write-ahead log** keeps each `Ready` as one record, checksummed
+  (CRC-32C) and synced. A crash leaves a `Ready` wholly on disk or not at
+  all. That matters: a follower installing a snapshot also cuts its log,
+  and a crash between the two would graft stale entries onto the new
+  snapshot. A record cut short at the end is dropped; damage before the
+  end is an error, since no crash makes it. A snapshot rewrites the file
+  as one record, so the log does not grow without end.
+- **A simulator** runs a cluster of 3 or 5 from a seed:
+  - messages delayed, reordered, dropped and duplicated;
+  - nodes crashed, losing all but their disk, and restarted, some within
+    the same tick;
+  - the network split and healed;
+  - entries proposed and logs compacted.
+
+  After every step it checks:
+  - election safety: one leader a term;
+  - leader completeness: a leader holds every entry committed before its
+    term;
+  - state machine safety: a hash chain over every entry applied, so two
+    nodes that agree on an index agree on all before it;
+  - log matching.
+
+  At the end it heals everything and requires a new entry to reach every
+  node. Over 300 seeds the run has 5,299 crashes, 3,568 partitions, 3,652
+  leaders, 14,829 snapshots sent and 224,763 entries committed. 3,000 seeds
+  pass. A failing seed prints its last events and replays exactly with
+  `VAULTMESH_SEED=N`.
+- **Checked against bugs planted on purpose.** Each of these, put into the
+  core, fails the tests:
+
+  | Planted | Caught by |
+  |---|---|
+  | Vote for a log less up to date than one's own | the simulator: 297 of 300 seeds |
+  | Vote twice in a term | the simulator, 241 of 300; a scripted scenario |
+  | Forget the vote across a crash | a scripted reboot within the term; the simulator, rarely |
+  | Commit an earlier term's entry by counting copies (Figure 8 of the Raft paper) | the paper's scenario, scripted step by step |
+  | Cut the log for a stale append | a scripted test; the simulator, 22 of 300 |
+  | Commit past the last entry a message matched | a scripted test |
+  | Take messages from an old term | the simulator, 68 of 300 |
+  | No no-op from a new leader | three scripted tests |
+
+  Random faults rarely line up a narrow sequence such as Figure 8's, which
+  is why those scenarios are scripted message by message.
+- **Fuzzed:** the log's record decoder, which found one bug (entries
+  numbered from 0) now fixed and kept as a regression case.
 
 ## What one node does
 

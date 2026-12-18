@@ -34,6 +34,20 @@ The client tests run real storage nodes in the test process, five at a
 time for the cluster tests, and take them down, hang them and damage their
 chunks.
 
+## Raft's simulator
+
+In memory, no ports. 300 seeds by default, a few seconds each, spread over
+the cores:
+
+```
+go test ./raft -run TestSimulation                       # 300 seeds
+VAULTMESH_SEEDS=3000 go test ./raft -run TestSimulation  # more; minutes
+VAULTMESH_SEED=1234 go test ./raft -run TestSimulation -v # replay one
+go test ./raft -run '^$' -fuzz FuzzWALRecord -fuzztime 60s
+```
+
+A failing seed prints its settings, what broke and its last 60 events.
+
 ## One node, the real binaries
 
 ```
