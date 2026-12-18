@@ -176,17 +176,59 @@ func TestMemberURLsAreChecked(t *testing.T) {
 	}
 }
 
-// What a member is counted as is never less than it takes, at any health.
+// What a member is counted as is never less than it takes, at any health
+// or time, and does not move when its health does.
 func TestAMemberIsCountedAtItsLargest(t *testing.T) {
 	m := &Member{ID: "n1", URL: "http://a", Health: Alive, Since: t0}
 	n := memberBytes(m)
 	for _, h := range []Health{Alive, Suspect, Dead} {
-		c := *m
-		c.Health = h
-		b, _ := json.Marshal(&c)
-		k, _ := json.Marshal(c.ID)
-		if got := int64(len(b) + len(k) + 2); got > n {
-			t.Errorf("%s: takes %d, counted %d", h, got, n)
+		for _, at := range []time.Time{{}, t0, t0.Add(123456789), longestTime} {
+			c := *m
+			c.Health, c.Since = h, at
+			b, _ := json.Marshal(&c)
+			k, _ := json.Marshal(c.ID)
+			if got := int64(len(b) + len(k) + 2); got > n {
+				t.Errorf("%s at %v: takes %d, counted %d", h, at, got, n)
+			}
+			if memberBytes(&c) != n {
+				t.Errorf("%s at %v: counted differently", h, at)
+			}
 		}
+	}
+}
+
+// Health that changes, and changes the length of its time with it, leaves
+// the count where Restore puts it: a full state's snapshot still restores.
+func TestHealthChangesKeepTheCountRestoreMakes(t *testing.T) {
+	s := NewState()
+	for i := range 50 {
+		must(t, s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: fmt.Sprintf("n%d", i), URL: "http://a"}})))
+	}
+	for k := range 200 {
+		h := []Health{Suspect, Dead, Alive}[k%3]
+		at := t0.Add(time.Duration(k) * 123456789 * time.Nanosecond)
+		must(t, s.Apply(cmd(t, Command{Op: OpSetHealth, At: at, Member: &Member{ID: fmt.Sprintf("n%d", k%50), Health: h}})))
+	}
+	data, err := s.Snapshot()
+	must(t, err)
+	r, err := Restore(data)
+	must(t, err)
+	if r.bytes != s.bytes {
+		t.Fatalf("Apply counts %d, Restore %d", s.bytes, r.bytes)
+	}
+}
+
+// A time JSON cannot write would make every later snapshot fail; a command
+// with one is refused, and the state still snapshots.
+func TestATimeOutOfRangeIsRefused(t *testing.T) {
+	s := NewState()
+	for _, at := range []string{"10000-01-01T00:00:00Z", "-0005-01-01T00:00:00Z", "+12345-01-01T00:00:00Z"} {
+		raw := fmt.Appendf(nil, `{"op":"add-member","at":%q,"member":{"id":"n1","url":"http://a"}}`, at)
+		if err := s.Apply(raw); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v", at, err)
+		}
+	}
+	if _, err := s.Snapshot(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -95,6 +95,11 @@ func (s *State) Apply(data []byte) error {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return fmt.Errorf("%w: not a command: %v", ErrRefused, err)
 	}
+	// A time JSON cannot write would make every snapshot fail.
+	if y := c.At.Year(); y < 1 || y > 9999 {
+		return fmt.Errorf("%w: a time in the year %d", ErrRefused, y)
+	}
+	c.At = c.At.UTC()
 	switch c.Op {
 	case OpAddMember:
 		m := c.Member
@@ -156,11 +161,16 @@ func (s *State) Apply(data []byte) error {
 	return nil
 }
 
-// memberBytes is the most a member takes in a snapshot: as it encodes, at
-// the longest health, with its key in the map.
+// longestTime is the longest a UTC time encodes, as Apply stores them.
+var longestTime = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
+
+// memberBytes is the most a member takes in a snapshot, with its key in the
+// map: at the longest health and the longest time, so a change of health,
+// which changes both, never changes what the member is counted as. It
+// depends only on the id and URL, which never change: Apply and Restore
+// count alike.
 func memberBytes(m *Member) int64 {
-	c := *m
-	c.Health = Suspect
+	c := Member{ID: m.ID, URL: m.URL, Health: Suspect, Since: longestTime}
 	b, _ := json.Marshal(&c)
 	k, _ := json.Marshal(m.ID)
 	return int64(len(b) + len(k) + 2)
