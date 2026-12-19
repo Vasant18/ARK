@@ -209,7 +209,17 @@ func (s *Store) quarantine(h chunk.Hash, why string) {
 
 // Drop removes the node's copy of h. Nothing on the HTTP API calls it: only
 // repair does, once other nodes hold checked copies.
-func (s *Store) Drop(h chunk.Hash) error {
+func (s *Store) Drop(h chunk.Hash) error { return s.drop(h, time.Time{}) }
+
+// ErrNewer is a copy written after the time a delete was asked to keep to.
+var ErrNewer = errors.New("the copy is newer than the delete")
+
+// DropOlder removes the node's copy of h only if it was written before
+// before: collection deletes the copies a sweep doomed, never one written
+// again since, for a backup that needs it.
+func (s *Store) DropOlder(h chunk.Hash, before time.Time) error { return s.drop(h, before) }
+
+func (s *Store) drop(h chunk.Hash, before time.Time) error {
 	p := s.chunkPath(h)
 	info, err := os.Lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -217,6 +227,9 @@ func (s *Store) Drop(h chunk.Hash) error {
 	}
 	if err != nil {
 		return err
+	}
+	if !before.IsZero() && !info.ModTime().Before(before) {
+		return ErrNewer
 	}
 	if err := os.Remove(p); errors.Is(err, fs.ErrNotExist) {
 		return ErrNotFound

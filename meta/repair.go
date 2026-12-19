@@ -181,7 +181,7 @@ func (s *Server) repairRound(term uint64) {
 		}
 		ms = append(ms, rm)
 	}
-	s.rep.plan, s.rep.at = repair.Make(ms, s.cfg.Replicas), now
+	s.rep.plan, s.rep.at = repair.Make(ms, s.cfg.Replicas, nil), now
 }
 
 // listInto lists a node, a few at a time, and keeps the listing if this

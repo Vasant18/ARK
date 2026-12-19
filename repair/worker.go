@@ -30,36 +30,46 @@ type Worker struct {
 	self  string
 	st    *node.Store
 	token string
-	q     chan Task
+	q     chan queued
 	// Timeout bounds each call to another node.
 	Timeout time.Duration
 	// Holders is the fewest nodes, at distinct addresses, a drop must name.
 	Holders int
+	// Expire is how long a delete for collection may wait in the queue;
+	// past it, it is dropped, so none lands after the leader has finished
+	// its sweep. It must be no longer than the leader's TaskTimeout.
+	Expire time.Duration
 
 	mu    sync.Mutex
 	busy  map[chunk.Hash]bool
 	nodes map[string]*client.Node
 
-	copied, dropped, failed atomic.Int64
+	copied, dropped, collected, failed atomic.Int64
+}
+
+type queued struct {
+	Task
+	at time.Time
 }
 
 // Counts are what a worker has done since it started.
 type Counts struct {
-	Copied  int64 `json:"copied"`
-	Dropped int64 `json:"dropped"`
-	Failed  int64 `json:"failed"`
+	Copied    int64 `json:"copied"`
+	Dropped   int64 `json:"dropped"`
+	Collected int64 `json:"collected"`
+	Failed    int64 `json:"failed"`
 }
 
 // NewWorker carries out tasks for node self on st, reaching other nodes
 // with the cluster token.
 func NewWorker(self string, st *node.Store, token string) *Worker {
-	return &Worker{self: self, st: st, token: token, q: make(chan Task, 1024), Timeout: 30 * time.Second, Holders: 2,
+	return &Worker{self: self, st: st, token: token, q: make(chan queued, 1024), Timeout: 30 * time.Second, Holders: 2, Expire: 30 * time.Second,
 		busy: map[chunk.Hash]bool{}, nodes: map[string]*client.Node{}}
 }
 
 // Counts says what the worker has done.
 func (w *Worker) Counts() Counts {
-	return Counts{Copied: w.copied.Load(), Dropped: w.dropped.Load(), Failed: w.failed.Load()}
+	return Counts{Copied: w.copied.Load(), Dropped: w.dropped.Load(), Collected: w.collected.Load(), Failed: w.failed.Load()}
 }
 
 // Give queues tasks and says how many it took: a task for a chunk already
@@ -78,7 +88,7 @@ func (w *Worker) Give(ts []Task) int {
 			continue
 		}
 		select {
-		case w.q <- t:
+		case w.q <- queued{t, time.Now()}:
 			w.busy[t.Chunk] = true
 			took++
 		default:
@@ -98,7 +108,7 @@ func (w *Worker) Run(ctx context.Context, n int) {
 				case <-ctx.Done():
 					return
 				case t := <-w.q:
-					err := w.do(ctx, t)
+					err := w.do(ctx, t.Task, t.at)
 					w.mu.Lock()
 					delete(w.busy, t.Chunk)
 					w.mu.Unlock()
@@ -114,6 +124,12 @@ func (w *Worker) Run(ctx context.Context, n int) {
 }
 
 func (w *Worker) check(t Task) error {
+	if t.Kind == Collect {
+		if t.Chunk.IsZero() || t.Round == 0 || len(t.Nodes) != 0 {
+			return fmt.Errorf("collect %s: a chunk and a round, no nodes", t.Chunk)
+		}
+		return nil
+	}
 	if t.Kind != Copy && t.Kind != Drop {
 		return fmt.Errorf("kind %q", t.Kind)
 	}
@@ -162,13 +178,31 @@ func (w *Worker) fetch(ctx context.Context, m place.Member, h chunk.Hash) ([]byt
 	return w.node(m).Get(ctx, h)
 }
 
-func (w *Worker) do(ctx context.Context, t Task) error {
+func (w *Worker) do(ctx context.Context, t Task, at time.Time) error {
 	switch t.Kind {
 	case Copy:
 		return w.copy(ctx, t)
-	default:
+	case Drop:
 		return w.drop(ctx, t)
+	default:
+		return w.collect(t, at)
 	}
+}
+
+// collect deletes a swept chunk's copy here, unless the task waited past
+// Expire or the copy was written after the task came: such a copy was put
+// back for a backup that needs it.
+func (w *Worker) collect(t Task, at time.Time) error {
+	if time.Since(at) > w.Expire {
+		return nil
+	}
+	switch err := w.st.DropOlder(t.Chunk, at); {
+	case err == nil:
+		w.collected.Add(1)
+	case !errors.Is(err, node.ErrNotFound) && !errors.Is(err, node.ErrNewer):
+		return err
+	}
+	return nil
 }
 
 // copy fetches the chunk from the first node that serves a good copy. A

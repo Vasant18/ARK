@@ -274,3 +274,43 @@ func TestAChunkIsQueuedOnce(t *testing.T) {
 		t.Fatalf("took %d more", took)
 	}
 }
+
+// A delete for collection takes a copy written before it came, never one
+// written since, and none at all once it has waited past Expire.
+func TestACollectTakesOnlyWhatWasThereWhenItCame(t *testing.T) {
+	ns := nodes(t, 1)
+	old := ns[0].put(t, "doomed")
+	fresh := chunk.Sum([]byte("written again"))
+	w := NewWorker(ns[0].ID, ns[0].st, token) // not running yet: tasks wait
+	if took := w.Give([]Task{{Kind: Collect, Chunk: old, Round: 1}, {Kind: Collect, Chunk: fresh, Round: 1}}); took != 2 {
+		t.Fatalf("took %d", took)
+	}
+	time.Sleep(20 * time.Millisecond)
+	ns[0].put(t, "written again") // after its delete came
+	run := func(w *Worker) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { w.Run(ctx, 1); close(done) }()
+		t.Cleanup(func() { cancel(); <-done })
+	}
+	run(w)
+	settle(t, w, Counts{Collected: 1})
+	time.Sleep(50 * time.Millisecond)
+	if ns[0].st.Has(old) || !ns[0].st.Has(fresh) || w.Counts().Collected != 1 {
+		t.Fatalf("old kept %v, fresh kept %v, %+v", ns[0].st.Has(old), ns[0].st.Has(fresh), w.Counts())
+	}
+
+	stale := ns[0].put(t, "waited too long")
+	late := NewWorker(ns[0].ID, ns[0].st, token)
+	late.Expire = 100 * time.Millisecond
+	late.Give([]Task{{Kind: Collect, Chunk: stale, Round: 2}})
+	time.Sleep(200 * time.Millisecond)
+	run(late)
+	time.Sleep(100 * time.Millisecond)
+	if !ns[0].st.Has(stale) || late.Counts().Collected != 0 {
+		t.Fatal("a delete that waited past Expire was carried out")
+	}
+	if took := late.Give([]Task{{Kind: Collect, Chunk: stale, Nodes: []place.Member{ns[0].Member}, Round: 1}, {Kind: Collect, Chunk: stale}}); took != 0 {
+		t.Fatal("a malformed collect was taken")
+	}
+}

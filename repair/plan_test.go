@@ -68,13 +68,13 @@ func ids(ms []place.Member) []string {
 func TestAWholeClusterNeedsNothing(t *testing.T) {
 	ms := cluster(5)
 	spread(ms, hashes(50), 3)
-	p := Make(ms, 3)
+	p := Make(ms, 3, nil)
 	if !p.Report.Healthy() || len(p.Tasks) != 0 || p.Report.Chunks != 50 {
 		t.Fatalf("%+v %v", p.Report, p.Tasks)
 	}
 	// A listing out of date proves nothing either way.
 	ms[2].Inv.Fresh = false
-	if p := Make(ms, 3); p.Report.Healthy() || p.Report.Stale != 1 {
+	if p := Make(ms, 3, nil); p.Report.Healthy() || p.Report.Stale != 1 {
 		t.Fatalf("healthy on a stale listing: %+v", p.Report)
 	}
 }
@@ -88,7 +88,7 @@ func TestAMissingCopyIsFetchedFromAHolder(t *testing.T) {
 	want := place.Pick(h, placed(ms), 3)
 	delete(byID(ms, want[0].ID).Inv.Chunks, h)
 	byID(ms, want[1].ID).Writable = false // suspect: still a source, but last
-	p := Make(ms, 3)
+	p := Make(ms, 3, nil)
 	ts := p.Tasks[want[0].ID]
 	if len(p.Tasks) != 1 || len(ts) != 1 || ts[0].Kind != Copy || ts[0].Chunk != h {
 		t.Fatalf("%v", p.Tasks)
@@ -113,7 +113,7 @@ func TestTheFewestCopiesGoFirst(t *testing.T) {
 			delete(ms[1].Inv.Chunks, h)
 		}
 	}
-	ts := Make(ms, 3).Tasks["n0"]
+	ts := Make(ms, 3, nil).Tasks["n0"]
 	if len(ts) != 40 {
 		t.Fatalf("%d tasks", len(ts))
 	}
@@ -138,7 +138,7 @@ func TestNoCopyGoesWhereItCannotLand(t *testing.T) {
 		target := byID(ms, place.Pick(h, placed(ms), 3)[0].ID)
 		delete(target.Inv.Chunks, h)
 		set(target)
-		if p := Make(ms, 3); len(p.Tasks) != 0 || p.Report.Healthy() {
+		if p := Make(ms, 3, nil); len(p.Tasks) != 0 || p.Report.Healthy() {
 			t.Errorf("%s: %v %+v", what, p.Tasks, p.Report)
 		}
 	}
@@ -157,7 +157,7 @@ func TestASurplusCopyGoesOnlyOnceTheChunkIsWhole(t *testing.T) {
 		return ms, h, ranked[:3], extra
 	}
 	ms, _, want, extra := setup()
-	p := Make(ms, 3)
+	p := Make(ms, 3, nil)
 	ts := p.Tasks[extra.ID]
 	if len(p.Tasks) != 1 || len(ts) != 1 || ts[0].Kind != Drop || !slices.Equal(ts[0].Nodes, want) {
 		t.Fatalf("%v", p.Tasks)
@@ -176,7 +176,7 @@ func TestASurplusCopyGoesOnlyOnceTheChunkIsWhole(t *testing.T) {
 	} {
 		ms, h, want, _ := setup()
 		set(ms, want, h)
-		for _, ts := range Make(ms, 3).Tasks {
+		for _, ts := range Make(ms, 3, nil).Tasks {
 			for _, task := range ts {
 				if task.Kind == Drop {
 					t.Errorf("%s: a drop was planned", what)
@@ -186,16 +186,34 @@ func TestASurplusCopyGoesOnlyOnceTheChunkIsWhole(t *testing.T) {
 	}
 }
 
+// A chunk being swept gets neither copies nor drops: repair would only
+// write copies collection then has to delete again.
+func TestADoomedChunkIsLeftAlone(t *testing.T) {
+	ms := cluster(5)
+	h := hashes(1)[0]
+	spread(ms, []chunk.Hash{h}, 3)
+	ranked := place.Rank(h, placed(ms))
+	delete(byID(ms, ranked[0].ID).Inv.Chunks, h)
+	byID(ms, ranked[4].ID).Inv.Chunks[h] = struct{}{}
+	if p := Make(ms, 3, nil); len(p.Tasks) == 0 {
+		t.Fatal("nothing to do even when not doomed")
+	}
+	p := Make(ms, 3, func(c chunk.Hash) bool { return c == h })
+	if len(p.Tasks) != 0 || p.Report.Doomed != 1 || p.Report.Chunks != 0 {
+		t.Fatalf("%v %+v", p.Tasks, p.Report)
+	}
+}
+
 // Fewer members than R: every member keeps a copy.
 func TestFewerMembersThanReplicas(t *testing.T) {
 	ms := cluster(2)
 	h := hashes(1)[0]
 	ms[0].Inv.Chunks[h] = struct{}{}
-	p := Make(ms, 3)
+	p := Make(ms, 3, nil)
 	if ts := p.Tasks["n1"]; len(ts) != 1 || ts[0].Kind != Copy {
 		t.Fatalf("%v", p.Tasks)
 	}
-	if p := Make(nil, 3); len(p.Tasks) != 0 {
+	if p := Make(nil, 3, nil); len(p.Tasks) != 0 {
 		t.Fatal("tasks for no members")
 	}
 }
@@ -303,7 +321,7 @@ func TestPlansNeverLoseACopyAndConverge(t *testing.T) {
 					}
 				}
 			}
-			p := Make(view, r)
+			p := Make(view, r, nil)
 			for id, ts := range p.Tasks {
 				for _, task := range ts {
 					if task.Kind == Drop && slices.ContainsFunc(place.Pick(task.Chunk, placed(ms), r), func(pm place.Member) bool { return pm.ID == id }) {
@@ -320,7 +338,7 @@ func TestPlansNeverLoseACopyAndConverge(t *testing.T) {
 				}
 			}
 			if calm && round >= 21 {
-				if p := Make(ms, r); !p.Report.Healthy() || len(p.Tasks) != 0 {
+				if p := Make(ms, r, nil); !p.Report.Healthy() || len(p.Tasks) != 0 {
 					fail(round, "not whole after two calm rounds: %+v", p.Report)
 				}
 				break

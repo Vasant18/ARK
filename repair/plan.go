@@ -23,13 +23,17 @@ type Kind string
 const (
 	Copy Kind = "copy" // fetch the chunk from one of Nodes, in order
 	Drop Kind = "drop" // drop this copy, once every one of Nodes is read to hold it
+	// Collect deletes a chunk swept in Round: the copy here, if it was
+	// written before the task came.
+	Collect Kind = "collect"
 )
 
 // Task is one thing for one node to do.
 type Task struct {
 	Kind  Kind           `json:"kind"`
 	Chunk chunk.Hash     `json:"chunk"`
-	Nodes []place.Member `json:"nodes"`
+	Nodes []place.Member `json:"nodes,omitempty"`
+	Round uint64         `json:"round,omitempty"`
 }
 
 // Member is the planner's view of one node in placement: every node not
@@ -76,6 +80,8 @@ type Report struct {
 	// Copies and Drops are the tasks the plan holds.
 	Copies int `json:"copies"`
 	Drops  int `json:"drops"`
+	// Doomed are chunks being swept, which repair leaves alone.
+	Doomed int `json:"doomed,omitempty"`
 }
 
 // Healthy is a cluster with every chunk on exactly its R nodes, as every
@@ -94,14 +100,16 @@ type Plan struct {
 }
 
 // Make plans repairs for the members, keeping r copies of each chunk, or
-// one on each member if there are fewer.
+// one on each member if there are fewer. Chunks doomed says are being
+// swept: they get no copies and no drops, and count in no report but
+// their own.
 //
 // A missing copy goes to the chunk's placed node that lacks it, if that
 // node is writable and listed, from up to Sources holders, writable ones
 // first. Chunks with the fewest copies come first. A surplus copy, on a
 // holder outside the chunk's R nodes, is dropped only when all R are
 // writable, freshly listed, and hold it.
-func Make(members []Member, r int) Plan {
+func Make(members []Member, r int, doomed func(chunk.Hash) bool) Plan {
 	ms := slices.Clone(members)
 	slices.SortFunc(ms, func(a, b Member) int { return cmp.Compare(a.ID, b.ID) })
 	r = min(r, len(ms))
@@ -132,6 +140,10 @@ func Make(members []Member, r int) Plan {
 	}
 	var copies []copyTask
 	for _, h := range slices.SortedFunc(maps.Keys(universe), func(a, b chunk.Hash) int { return bytes.Compare(a[:], b[:]) }) {
+		if doomed != nil && doomed(h) {
+			p.Report.Doomed++
+			continue
+		}
 		ranked := place.Rank(h, placed)
 		wanted := ranked[:r]
 		var holders []*Member
