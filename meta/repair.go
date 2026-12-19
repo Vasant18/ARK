@@ -227,7 +227,10 @@ func (s *Server) listInto(term uint64, m Member) {
 // It is exact if the store's gen was the same before the first page and
 // after the last.
 func (s *Server) list(ctx context.Context, id, url string) (*listing, error) {
+	// Every page must come from the node itself: an address that is
+	// another spelling of another node's must not count its chunks twice.
 	n := client.NewNode(url, s.cfg.Token)
+	n.Expect = id
 	l := &listing{chunks: map[chunk.Hash]struct{}{}}
 	after := ""
 	for first := true; ; first = false {
@@ -255,11 +258,6 @@ func (s *Server) list(ctx context.Context, id, url string) (*listing, error) {
 	st, err := n.Status(ctx)
 	if err != nil {
 		return nil, err
-	}
-	// An address that reaches another node, under another spelling, must
-	// not count that node's chunks twice.
-	if st.ID != id {
-		return nil, fmt.Errorf("the node at its address says it is %q", printable(st.ID))
 	}
 	l.exact, l.at = st.Gen == l.gen, time.Now()
 	return l, nil

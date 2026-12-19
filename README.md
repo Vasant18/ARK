@@ -154,10 +154,12 @@ vm repair     # healthy, or what is under-replicated, misplaced or surplus
   listed afresh, and hold the chunk; and the node dropping it first reads
   the chunk from every one of the R and checks each copy. A copy they
   only claim to hold does not count.
-- **An address is not a node.** Each node says its id in its status. The
-  leader lists a member only if the node at its address answers with the
-  member's id, and a dropping node checks every holder's id the same way,
-  refusing any that turns out to be itself. A member added, with the
+- **An address is not a node.** Each node puts its id on every answer,
+  in a `Vaultmesh-Node` header, and the id is checked on the answer that
+  carries the data, so a name that resolves anew between two requests
+  gains nothing. The leader takes a listing page only from the member's
+  own id, and a dropping node takes a holder's copy only from the
+  holder's, which is never its own. A member added, with the
   cluster token, under another spelling of a node's address (`localhost`
   for `127.0.0.1`, a second DNS name) therefore never counts that disk
   twice; the metadata also refuses one address under two ids outright,
@@ -212,7 +214,7 @@ vm repair     # healthy, or what is under-replicated, misplaced or surplus
   | Plan with dead nodes in placement | the cluster tests |
   | Plan tasks, hand none out | the cluster tests |
   | Wait for every listing before planning | the hung-node test |
-  | Drop without asking each holder who it is | worker tests |
+  | Read a holder's copy without checking who served it | worker tests: an alias, a rebound address |
   | List a member whoever answers at its address | the alias test |
   | Take a member at another's address | metadata tests |
   | Restore a snapshot with one address twice | metadata tests |

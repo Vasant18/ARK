@@ -131,9 +131,10 @@ loss of a minority and every node sees it in the same order.
   nodes are alive, listed afresh and hold the chunk; and the dropping node
   first reads the chunk from each of them and checks every copy, so a copy
   only claimed does not count. A drop names at least two holders at
-  distinct addresses, never the node itself, and each holder must answer
-  with the id it is named by, so an alias of an address never counts one
-  disk twice; the leader lists a member only on the same check. The
+  distinct addresses, never the node itself, and each holder's copy must
+  come in an answer carrying the id it is named by, so an alias of an
+  address, or a name resolving anew, never counts one disk twice; the
+  leader takes listing pages only on the same check. The
   node's HTTP API has no
   delete: a drop reaches a node only in the answer to its own heartbeat,
   from the metadata it was configured with.

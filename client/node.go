@@ -31,9 +31,13 @@ type Chunks interface {
 
 // Node is one storage node, reached over HTTP with the cluster token.
 type Node struct {
-	URL   string
-	token string
-	http  *http.Client
+	URL string
+	// Expect, if set, is the id the node must give on every answer: an
+	// answer from another node at the address, however it got there, is
+	// refused.
+	Expect string
+	token  string
+	http   *http.Client
 }
 
 // NewNode is a client for the node at url.
@@ -50,6 +54,10 @@ func (n *Node) do(ctx context.Context, method, path string, body []byte) (*http.
 	resp, err := n.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("node %s: %w", n.URL, err)
+	}
+	if got := resp.Header.Get(node.IDHeader); n.Expect != "" && got != n.Expect {
+		resp.Body.Close()
+		return nil, fmt.Errorf("node %s answers as %q, not %s", n.URL, printable(got), n.Expect)
 	}
 	return resp, nil
 }

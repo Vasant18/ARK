@@ -305,3 +305,14 @@ func TestANodesErrorCannotDriveTheTerminal(t *testing.T) {
 		t.Fatalf("%q", err)
 	}
 }
+
+// A node expected under an id must give it on every answer.
+func TestAnAnswerFromAnotherNodeIsRefused(t *testing.T) {
+	n, _ := serve(t)
+	h := chunk.Sum([]byte("x"))
+	must(t, n.Put(context.Background(), h, []byte("x")))
+	n.Expect = "someone-else"
+	if _, err := n.Get(context.Background(), h); err == nil || !strings.Contains(err.Error(), "answers as") {
+		t.Fatalf("%v", err)
+	}
+}

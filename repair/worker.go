@@ -141,30 +141,25 @@ func (w *Worker) check(t Task) error {
 	return nil
 }
 
-func (w *Worker) node(u string) *client.Node {
+// node is a client for m that takes only answers m gives as itself.
+func (w *Worker) node(m place.Member) *client.Node {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	n, ok := w.nodes[u]
+	k := m.ID + " " + m.URL
+	n, ok := w.nodes[k]
 	if !ok {
-		n = client.NewNode(u, w.token)
-		w.nodes[u] = n
+		n = client.NewNode(m.URL, w.token)
+		n.Expect = m.ID
+		w.nodes[k] = n
 	}
 	return n
 }
 
-// fetch reads h from the node at u, checked against h.
-func (w *Worker) fetch(ctx context.Context, u string, h chunk.Hash) ([]byte, error) {
+// fetch reads h from m, checked against h, in an answer m gave as itself.
+func (w *Worker) fetch(ctx context.Context, m place.Member, h chunk.Hash) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, w.Timeout)
 	defer cancel()
-	return w.node(u).Get(ctx, h)
-}
-
-// identify asks the node at u its id.
-func (w *Worker) identify(ctx context.Context, u string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, w.Timeout)
-	defer cancel()
-	st, err := w.node(u).Status(ctx)
-	return st.ID, err
+	return w.node(m).Get(ctx, h)
 }
 
 func (w *Worker) do(ctx context.Context, t Task) error {
@@ -188,7 +183,7 @@ func (w *Worker) copy(ctx context.Context, t Task) error {
 		if m.ID == w.self {
 			continue
 		}
-		b, err := w.fetch(ctx, m.URL, t.Chunk)
+		b, err := w.fetch(ctx, m, t.Chunk)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("from %s: %v", m.ID, err))
 			continue
@@ -202,23 +197,15 @@ func (w *Worker) copy(ctx context.Context, t Task) error {
 	return fmt.Errorf("no node named served a good copy: %s", strings.Join(errs, "; "))
 }
 
-// drop removes the copy here once every node named has said it is the node
-// it was named as, and served a copy that checks. A copy only claimed does
-// not count, nor one served under another node's name: an address that is
+// drop removes the copy here once every node named has served a copy that
+// checks, in an answer it gave as itself. A copy only claimed does not
+// count, nor one served from another node's disk: an address that is
 // another spelling of this node's, or of another holder's, answers with
-// the id of the node really there.
+// the id of the node really there, never this one's, which no holder is
+// named as.
 func (w *Worker) drop(ctx context.Context, t Task) error {
 	for _, m := range t.Nodes {
-		id, err := w.identify(ctx, m.URL)
-		switch {
-		case err != nil:
-			return fmt.Errorf("kept: %s did not say who it is: %w", m.ID, err)
-		case id == w.self:
-			return fmt.Errorf("kept: %s's address reaches this node", m.ID)
-		case id != m.ID:
-			return fmt.Errorf("kept: %s's address reaches %q", m.ID, id)
-		}
-		if _, err := w.fetch(ctx, m.URL, t.Chunk); err != nil {
+		if _, err := w.fetch(ctx, m, t.Chunk); err != nil {
 			return fmt.Errorf("kept: %s did not serve a good copy: %w", m.ID, err)
 		}
 	}

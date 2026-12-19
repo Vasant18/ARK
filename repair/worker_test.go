@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,6 +200,35 @@ func TestADropChecksWhoAnswers(t *testing.T) {
 		if !ns[0].st.Has(h) {
 			t.Fatalf("%s: dropped", what)
 		}
+	}
+}
+
+// The id is checked on the answer that carries the copy, not on an
+// earlier one: an address that answers as n1 but, by the time the copy is
+// read, reaches this node's own disk (a name that resolves anew, say)
+// does not count.
+func TestADropChecksTheAnswerThatCarriesTheCopy(t *testing.T) {
+	ns := nodes(t, 3)
+	var h chunk.Hash
+	for _, n := range ns {
+		h = n.put(t, "data")
+	}
+	self, _ := url.Parse(ns[0].URL)
+	toSelf := httputil.NewSingleHostReverseProxy(self)
+	rebound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/status" {
+			w.Header().Set(node.IDHeader, "n1")
+			w.Write([]byte(`{"id":"n1"}`))
+			return
+		}
+		toSelf.ServeHTTP(w, r)
+	}))
+	t.Cleanup(rebound.Close)
+	w := run(t, ns[0])
+	w.Give([]Task{{Kind: Drop, Chunk: h, Nodes: []place.Member{{ID: "n1", URL: rebound.URL}, ns[2].Member}}})
+	settle(t, w, Counts{Failed: 1})
+	if !ns[0].st.Has(h) {
+		t.Fatal("dropped on a copy read from its own disk")
 	}
 }
 

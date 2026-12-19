@@ -17,6 +17,10 @@ import (
 // MinToken is the shortest cluster token a node takes.
 const MinToken = 16
 
+// IDHeader carries the node's id on every answer, so a client can tell
+// which node gave it this answer, not only an earlier one at the address.
+const IDHeader = "Vaultmesh-Node"
+
 // Server serves a store over HTTP:
 //
 //	PUT  /v1/chunks/{hash}   store a chunk; 201 if new, 200 if held
@@ -69,6 +73,9 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.ID != "" {
+			w.Header().Set(IDHeader, s.ID)
+		}
 		const prefix = "Bearer "
 		got := r.Header.Get("Authorization")
 		if len(got) < len(prefix) || got[:len(prefix)] != prefix || subtle.ConstantTimeCompare([]byte(got[len(prefix):]), s.token) != 1 {
