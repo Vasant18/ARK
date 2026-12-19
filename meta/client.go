@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/Vasant18/vaultmesh/repair"
 )
 
 // Client talks to the metadata replicas. It finds the leader by asking,
@@ -182,9 +184,19 @@ func (c *Client) Backups(ctx context.Context, set string) ([]Backup, error) {
 	return out, err
 }
 
-// Heartbeat tells the leader a storage node is up, and how it is.
-func (c *Client) Heartbeat(ctx context.Context, hb Heartbeat) error {
-	return c.call(ctx, http.MethodPost, "/v1/meta/heartbeat", hb, nil)
+// Heartbeat tells the leader a storage node is up, and how it is, and
+// returns the node's repair tasks.
+func (c *Client) Heartbeat(ctx context.Context, hb Heartbeat) ([]repair.Task, error) {
+	var out Beaten
+	err := c.call(ctx, http.MethodPost, "/v1/meta/heartbeat", hb, &out)
+	return out.Tasks, err
+}
+
+// Repair is the leader's view of every chunk's copies.
+func (c *Client) Repair(ctx context.Context) (RepairStatus, error) {
+	var out RepairStatus
+	err := c.call(ctx, http.MethodGet, "/v1/meta/repair", nil, &out)
+	return out, err
 }
 
 // Health is the leader's view of every storage node.

@@ -7,6 +7,7 @@
 //	vm backups laptop
 //	vm get ID /tmp/restored         # restores into a new directory
 //	vm members                      # the nodes, and how the leader sees them
+//	vm repair                       # whether every chunk is on its R nodes
 package main
 
 import (
@@ -36,6 +37,7 @@ const usage = `usage: vm [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-wri
   backups [SET]          the catalog, or one set of it
   members                the storage nodes, and how the leader sees them
   member add ID URL      add a storage node
+  repair                 every chunk's copies, as the leader sees them
   status                 every node's counts and last scrub
 
 With metadata (-meta or VAULTMESH_META: the metadata replicas), the storage
@@ -202,6 +204,33 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 				line += fmt.Sprintf("  %d chunks, %d bytes, %d quarantined", m.Stats.Chunks, m.Stats.Bytes, m.Stats.Quarantined)
 			}
 			fmt.Println(clean(line))
+		}
+		return nil
+	case cmd == "repair" && len(args) == 0:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		st, err := e.meta.Repair(ctx)
+		if err != nil {
+			return err
+		}
+		r := st.Report
+		state := "repairing"
+		if st.Healthy {
+			state = "healthy"
+		}
+		fmt.Printf("%s: %d chunks, %d copies each; %d under, %d misplaced, %d with surplus; %d copies and %d drops planned\n",
+			state, r.Chunks, st.Replicas, r.Under, r.Misplaced, r.Surplus, r.Copies, r.Drops)
+		if r.Unlisted > 0 || r.Stale > 0 {
+			fmt.Printf("%d nodes not listed yet, %d changed since they were listed\n", r.Unlisted, r.Stale)
+		}
+		for _, n := range st.Nodes {
+			fresh := "stale"
+			if n.Fresh {
+				fresh = "fresh"
+			}
+			fmt.Println(clean(fmt.Sprintf("%-12s %-8s %8d chunks (%s)  %4d tasks  copied %d, dropped %d, failed %d",
+				n.ID, n.Health, n.Listed, fresh, n.Tasks, n.Done.Copied, n.Done.Dropped, n.Done.Failed)))
 		}
 		return nil
 	case cmd == "member" && len(args) == 3 && args[0] == "add":

@@ -20,8 +20,10 @@ import (
 //	GET  /v1/meta/members     the storage nodes, read through the leader
 //	POST /v1/meta/backups     record a backup: {"set", "id", "files", "bytes"}
 //	GET  /v1/meta/backups     the backups, ?set= for one set
-//	POST /v1/meta/heartbeat   a storage node's heartbeat: {"id", "stats"}
+//	POST /v1/meta/heartbeat   a storage node's heartbeat: {"id", "stats", "repair"};
+//	                          answered with its repair tasks: {"tasks"}
 //	GET  /v1/meta/health      the leader's view of every node
+//	GET  /v1/meta/repair      the leader's view of every chunk's copies
 //	GET  /v1/meta/status      this replica's view of Raft, for display
 //
 // A replica that does not lead answers writes and reads with 421 and where
@@ -35,6 +37,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/meta/backups", s.backups)
 	mux.HandleFunc("POST /v1/meta/heartbeat", s.heartbeat)
 	mux.HandleFunc("GET /v1/meta/health", s.health)
+	mux.HandleFunc("GET /v1/meta/repair", s.repairStatus)
 	mux.HandleFunc("GET /v1/meta/status", s.statusOut)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r, s.cfg.Token) {

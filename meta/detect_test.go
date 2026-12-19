@@ -103,7 +103,7 @@ func TestAFailoverDoesNotKillALiveNode(t *testing.T) {
 // A heartbeat counts only from a node an operator added.
 func TestAHeartbeatFromAStrangerIsRefused(t *testing.T) {
 	c := newMetaClusterWith(t, 3, quickDetection)
-	err := c.client().Heartbeat(ctx(t), Heartbeat{ID: "intruder"})
+	_, err := c.client().Heartbeat(ctx(t), Heartbeat{ID: "intruder"})
 	if err == nil || !strings.Contains(err.Error(), "not a member") {
 		t.Fatalf("%v", err)
 	}

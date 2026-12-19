@@ -11,6 +11,7 @@ import (
 
 	"github.com/Vasant18/vaultmesh/node"
 	"github.com/Vasant18/vaultmesh/raft"
+	"github.com/Vasant18/vaultmesh/repair"
 )
 
 // The leader judges storage nodes by their heartbeats. When each was last
@@ -27,10 +28,17 @@ type detector struct {
 	stats map[string]node.Stats
 }
 
-// Heartbeat is what a storage node sends the leader every second.
+// Heartbeat is what a storage node sends the leader every second: how its
+// store is, its gen included, and what repair it has done.
 type Heartbeat struct {
-	ID    string     `json:"id"`
-	Stats node.Stats `json:"stats"`
+	ID     string        `json:"id"`
+	Stats  node.Stats    `json:"stats"`
+	Repair repair.Counts `json:"repair"`
+}
+
+// Beaten is the leader's answer: the node's next repair tasks.
+type Beaten struct {
+	Tasks []repair.Task `json:"tasks"`
 }
 
 // Seen is the leader's view of one storage node.
@@ -122,7 +130,7 @@ func (s *Server) detect() {
 
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	var hb Heartbeat
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&hb); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&hb); err != nil {
 		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -147,14 +155,20 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusNotFound, map[string]string{"error": errNotMember.Error()})
 		return
 	}
-	s.det.heard(st.Term, hb, time.Now())
+	now := time.Now()
+	s.det.heard(st.Term, hb, now)
+	s.rep.heard(st.Term, hb)
 	if m.Health != Alive {
-		if err := s.Propose(ctx, Command{Op: OpSetHealth, At: time.Now().UTC(), Member: &Member{ID: hb.ID, Health: Alive}}); err != nil {
+		if err := s.Propose(ctx, Command{Op: OpSetHealth, At: now.UTC(), Member: &Member{ID: hb.ID, Health: Alive}}); err != nil {
 			s.fail(w, err)
 			return
 		}
 	}
-	w.WriteHeader(http.StatusNoContent)
+	out := Beaten{Tasks: s.rep.take(st.Term, hb.ID, s.cfg.TasksPerBeat, now, s.cfg.TaskTimeout)}
+	if out.Tasks == nil {
+		out.Tasks = []repair.Task{}
+	}
+	reply(w, http.StatusOK, out)
 }
 
 // health is the leader's view of every node: its health, how long it has

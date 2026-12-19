@@ -40,6 +40,15 @@ type Config struct {
 	// A storage node silent for SuspectAfter (5 s) is suspect, and for
 	// DeadAfter (30 s) dead. The leader looks every DetectEvery (1 s).
 	SuspectAfter, DeadAfter, DetectEvery time.Duration
+	// Replicas is how many copies of each chunk repair keeps (3); it must
+	// be what clients write with.
+	Replicas int
+	// The leader plans repairs every RepairEvery (2 s), lists a node's
+	// chunks at most once every ListEvery (5 s), and gives each node up to
+	// TasksPerBeat tasks a heartbeat (32), none again before TaskTimeout
+	// (30 s).
+	RepairEvery, ListEvery, TaskTimeout time.Duration
+	TasksPerBeat                        int
 }
 
 var (
@@ -77,6 +86,7 @@ type Server struct {
 	peers  map[uint64]*sender
 	broken atomic.Pointer[error]
 	det    *detector
+	rep    *repairer
 	// verifying holds, for each peer, the slots for its batches being read
 	// before their signatures can be checked: a forged claim in one peer's
 	// name cannot crowd out the others.
@@ -111,6 +121,21 @@ func Open(cfg Config) (*Server, error) {
 	}
 	if cfg.DetectEvery == 0 {
 		cfg.DetectEvery = time.Second
+	}
+	if cfg.Replicas == 0 {
+		cfg.Replicas = 3
+	}
+	if cfg.RepairEvery == 0 {
+		cfg.RepairEvery = 2 * time.Second
+	}
+	if cfg.ListEvery == 0 {
+		cfg.ListEvery = 5 * time.Second
+	}
+	if cfg.TaskTimeout == 0 {
+		cfg.TaskTimeout = 30 * time.Second
+	}
+	if cfg.TasksPerBeat == 0 {
+		cfg.TasksPerBeat = 32
 	}
 	if cfg.DeadAfter <= cfg.SuspectAfter {
 		return nil, errors.New("meta: a node must be suspect before it is dead")
@@ -154,7 +179,7 @@ func Open(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, wal: wal, node: node, state: NewState(), in: make(chan raft.Message, 1024), ops: make(chan func()),
 		stop: make(chan struct{}), done: make(chan struct{}), peers: map[uint64]*sender{},
 		waiting: map[uint64]waiter{}, reads: map[uint64]pendingRead{},
-		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}, verifying: map[uint64]chan struct{}{}}
+		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}, rep: &repairer{}, verifying: map[uint64]chan struct{}{}}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for id, url := range cfg.Peers {
 		if id != cfg.ID {
@@ -168,8 +193,9 @@ func Open(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	go s.run()
-	s.detectDone.Add(1)
+	s.detectDone.Add(2)
 	go s.detect()
+	go s.repairLoop()
 	return s, nil
 }
 

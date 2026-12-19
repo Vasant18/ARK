@@ -4,7 +4,8 @@
 //	VAULTMESH_TOKEN=... vmnode -dir /var/lib/vaultmesh -listen 127.0.0.1:7600
 //
 // In a cluster with metadata, a node has an id and sends the metadata
-// leader a heartbeat every second; three or five nodes also run a replica:
+// leader a heartbeat every second, and carries out the repair tasks in the
+// answers; three or five nodes also run a replica:
 //
 //	vmnode -gen-raft-key /var/lib/vaultmesh/raft.key   # prints the public key
 //	vmnode -dir D -listen ADDR -id n1 -meta URL1,URL2,URL3 \
@@ -32,6 +33,7 @@ import (
 
 	"github.com/Vasant18/vaultmesh/meta"
 	"github.com/Vasant18/vaultmesh/node"
+	"github.com/Vasant18/vaultmesh/repair"
 )
 
 func main() {
@@ -48,6 +50,7 @@ func main() {
 	raftKeys := flag.String("raft-keys", "", "every replica's public key, as N=hex,...")
 	suspect := flag.Duration("suspect-after", 5*time.Second, "silence after which the leader suspects a node")
 	dead := flag.Duration("dead-after", 30*time.Second, "silence after which the leader takes a node for dead")
+	replicas := flag.Int("replicas", 3, "copies of each chunk the metadata leader keeps, as clients write them")
 	gen := flag.String("gen-raft-key", "", "write a new replica key to this file, print its public key, and exit")
 	flag.Parse()
 	if *gen != "" {
@@ -65,7 +68,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: VAULTMESH_TOKEN=... vmnode -dir DIR [-listen ADDR] [-id ID -meta URL,...] [-raft-id N ...]")
 		os.Exit(2)
 	}
-	o := opts{dir: *dir, listen: *listen, every: *every, rate: *rate << 20, id: *id, suspect: *suspect, dead: *dead}
+	o := opts{dir: *dir, listen: *listen, every: *every, rate: *rate << 20, id: *id, suspect: *suspect, dead: *dead, replicas: *replicas}
 	if *metaURLs != "" {
 		o.meta = strings.Split(*metaURLs, ",")
 	}
@@ -89,6 +92,7 @@ type opts struct {
 	meta          []string
 	raft          *meta.Config
 	suspect, dead time.Duration
+	replicas      int
 }
 
 // pairs reads N=value,N=value.
@@ -143,7 +147,7 @@ func run(o opts) error {
 	go srv.Scrub(ctx, o.every, o.rate)
 	handler := srv.Handler()
 	if o.raft != nil {
-		o.raft.Token, o.raft.SuspectAfter, o.raft.DeadAfter = token, o.suspect, o.dead
+		o.raft.Token, o.raft.SuspectAfter, o.raft.DeadAfter, o.raft.Replicas = token, o.suspect, o.dead, o.replicas
 		rep, err := meta.Open(*o.raft)
 		if err != nil {
 			return fmt.Errorf("the metadata replica: %w", err)
@@ -162,7 +166,9 @@ func run(o opts) error {
 		if o.id == "" {
 			return errors.New("-meta needs -id: heartbeats name the node they are from")
 		}
-		go heartbeats(ctx, meta.NewClient(o.meta, token), o.id, st)
+		w := repair.NewWorker(o.id, st, token)
+		go w.Run(ctx, 4)
+		go meta.NewClient(o.meta, token).Beat(ctx, o.id, st, w, time.Second)
 	}
 	hs := &http.Server{
 		Addr:              o.listen,
@@ -188,28 +194,4 @@ func run(o opts) error {
 		return err
 	}
 	return nil
-}
-
-// heartbeats tells the metadata leader every second that this node is up,
-// and how it is. Failures are logged when they start and when they end.
-func heartbeats(ctx context.Context, c *meta.Client, id string, st *node.Store) {
-	failing := false
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-		hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err := c.Heartbeat(hctx, meta.Heartbeat{ID: id, Stats: st.Stats()})
-		cancel()
-		switch {
-		case err != nil && !failing && ctx.Err() == nil:
-			log.Printf("vmnode: heartbeats are failing: %v", err)
-			failing = true
-		case err == nil && failing:
-			log.Printf("vmnode: heartbeats are getting through again")
-			failing = false
-		}
-	}
 }
