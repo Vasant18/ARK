@@ -12,13 +12,14 @@ network beyond loopback.
 | `scripts/cluster.sh` | `127.0.0.1:17611` to `17615`, five nodes | until the script ends |
 | `scripts/meta.sh` | `127.0.0.1:17621` to `17625`, five nodes, three of them metadata replicas | until the script ends |
 | `scripts/chaos.sh` | `127.0.0.1:17631` to `17635`, five nodes, three of them metadata replicas | until the script ends |
+| `scripts/gc.sh` | `127.0.0.1:17641` to `17643`, three nodes, each a metadata replica | until the script ends |
 | `vmnode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
 
 Before a script, check its ports are free:
 
 ```
 lsof -nP -iTCP:17600 -sTCP:LISTEN
-for p in 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632 17633 17634 17635; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
+for p in 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632 17633 17634 17635 17641 17642 17643; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
 ```
 
 Every script kills its nodes and deletes its temporary directory when it
@@ -76,6 +77,33 @@ VAULTMESH_SEED=7 go test ./chaos -run Chaos -v   # replay one
 
 A seed fixes what the chaos does, not the timing of the cluster under it,
 so a failing seed may not fail twice.
+
+## Collection: the simulation
+
+The collection protocol against deduplicating uploads, in memory, 300
+seeds by default, about a second; then with its rules taken away, which
+must lose chunks:
+
+```
+go test ./meta -run 'Collection|EachRule'
+VAULTMESH_SEEDS=5000 go test ./meta -run Collection
+VAULTMESH_SEED=13 go test ./meta -run Collection -v       # replay one
+```
+
+A seed replays exactly. A failing one prints its last 40 steps.
+
+## Locks and collection with real processes
+
+```
+scripts/gc.sh DIR
+```
+
+Three nodes, each a metadata replica, collecting every second with a
+grace of two. Locks a backup for 60 s and checks that forgetting it, and
+shortening the set's lock, are refused. Backs up two copies of `DIR` with
+a different file each, forgets the older, and waits for its own chunks
+to go from every disk. The locked backup and the newer one must restore
+and match with `diff -r`. About a minute.
 
 ## One node, the real binaries
 

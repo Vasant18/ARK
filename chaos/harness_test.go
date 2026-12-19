@@ -80,6 +80,14 @@ type cluster struct {
 // added through the metadata.
 func newCluster(t *testing.T, n int) *cluster {
 	t.Helper()
+	return newClusterWith(t, n, func(*meta.Config) {})
+}
+
+// quickGC collects every 200 ms, with a grace of 300 ms.
+func quickGC(c *meta.Config) { c.GCEvery, c.Grace = 200*time.Millisecond, 300*time.Millisecond }
+
+func newClusterWith(t *testing.T, n int, opts func(*meta.Config)) *cluster {
+	t.Helper()
 	c := &cluster{t: t}
 	peers := map[uint64]string{}
 	keys := map[uint64]ed25519.PublicKey{}
@@ -106,6 +114,7 @@ func newCluster(t *testing.T, n int) *cluster {
 		r.cfg = meta.Config{ID: id, Peers: peers, Dir: t.TempDir(), Token: token, Key: privs[id], PeerKeys: keys,
 			Tick: 20 * time.Millisecond, SuspectAfter: 300 * time.Millisecond, DeadAfter: 900 * time.Millisecond, DetectEvery: 50 * time.Millisecond,
 			Replicas: replicas, RepairEvery: 100 * time.Millisecond, ListEvery: 200 * time.Millisecond, TaskTimeout: 3 * time.Second, TasksPerBeat: 64}
+		opts(&r.cfg)
 		srv, err := meta.Open(r.cfg)
 		must(t, err)
 		r.srv.Store(srv)
@@ -161,7 +170,9 @@ func (c *cluster) start(s *storage) {
 	srv.ID = s.id
 	ctx, cancel := context.WithCancel(context.Background())
 	w := repair.NewWorker(s.id, st, token)
-	w.Timeout = 2 * time.Second
+	// A delete expires well inside the leader's 3 s wait, a heartbeat's
+	// answer taking up to 1 s to come.
+	w.Timeout, w.Expire = 2*time.Second, time.Second
 	s.mu.Lock()
 	s.st, s.stop = st, cancel
 	s.mu.Unlock()

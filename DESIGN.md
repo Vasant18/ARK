@@ -154,20 +154,51 @@ loss of a minority and every node sees it in the same order.
 
 ### Immutability, retention and GC (`meta/`)
 
-- **Locks.** A backup has a lock-until time. Until then nothing deletes it:
-  no API takes a delete for it, and a retention policy can extend a lock
-  but never shorten it. A stolen admin token cannot destroy locked backups.
-- **Retention policies** per backup set, such as "keep 7 daily and 4
-  weekly", decide when locks end.
-- **GC without losing a backup being written.** A chunk no live backup uses
-  is collected in two steps, both Raft entries:
-  1. *condemn*: chunks unreferenced at that point are marked;
-  2. *delete*, after a grace period: those still condemned are removed.
-
-  A backup committed in between names its chunks, so committing it spares
-  them. One committed after the delete names a chunk that is gone, and is
-  refused, so the client uploads it again. Raft orders the three, so no
-  interleaving loses a chunk a committed backup needs.
+- **Locks.** A backup has a lock-until time, set at commit from its set's
+  policy. Until then nothing forgets it: the state machine refuses the
+  forget, whoever proposes it, retention included. A lock can be extended,
+  never shortened, and a policy's lock can only grow (compliance mode). A
+  stolen admin token cannot destroy locked backups. Committing the same
+  backup again locks it afresh.
+- **Retention policies** per set (keep the last N; the newest of each of
+  the last N days, weeks, months) choose which backups the leader forgets
+  once their locks have ended.
+- **The race GC must win.** A chunk is referenced by a backup only once
+  the backup commits, but an upload counts on chunks long before: it skips
+  any chunk already stored. A collector that deletes a chunk no committed
+  backup uses can delete one an upload is about to commit.
+- **Sessions.** An upload begins a session, a Raft entry, before its first
+  chunk, and commits in it. The state counts every command applied
+  (`Seq`), so sessions, sweeps and commits are ordered.
+- **Rounds**, each step a Raft entry:
+  1. *condemn:* the chunks the nodes list that no backup uses;
+  2. *sweep*, after a grace: those still unused, as of the command count
+     the leader read the catalog at. The state refuses the sweep if a
+     backup was committed after that count;
+  3. *swept:* the leader records the sweep finished once every live node
+     was listed since without a doomed chunk, and no delete for it was
+     handed out for TaskTimeout.
+- **The rules that make it safe:**
+  - no session begins while a sweep is pending;
+  - a commit is refused if any sweep was pending when its session began,
+    or has finished since (its `Done` count is past the session's
+    `Began`): the upload may have counted on a chunk the sweep took. The
+    client uploads again, in a new session;
+  - a node drops a delete that waited past Expire (20 s), shorter than
+    TaskTimeout (30 s) less a heartbeat's answer time, so no delete lands
+    after its sweep finished;
+  - a delete takes a copy only if it was written before the delete
+    arrived, by the node's own clock, so a chunk written again for a new
+    upload stays even if a delete is late;
+  - a used session stays until it expires, so a commit resent late cannot
+    bring back a backup forgotten, and swept, since.
+- **Tested by simulation** with the real state machine: uploads that
+  deduplicate, collection, forgets, deletes in flight, nodes down and up,
+  one step at a time from a seed, checking after every step that every
+  committed backup's chunks are on some node. Take the expiry away and
+  seeds lose chunks; take the receipt rule too and many more do.
+- **Known gaps:** locks run on the leader's clock; no upload begins while
+  a sweep is pending; storage locked by a token holder is never freed.
 
 ## Threat model
 
@@ -175,7 +206,8 @@ loss of a minority and every node sees it in the same order.
 |---|---|---|
 | A dead disk, a dead node, or two | Lose chunks | R copies; repair re-replicates from the rest |
 | Bit rot, a torn write | Damage a copy silently | Hash checked on every read and by the scrubber; damaged copies quarantined and repaired |
-| A stolen admin or client token | Delete or shorten backups | Locked backups cannot be deleted or shortened by any call |
+| A stolen admin or client token | Delete or shorten backups | Locked backups cannot be forgotten, nor their locks or their set's lock shortened, by any call; collection takes only what no backup uses, and never what an upload in progress counts on |
+| A stolen admin or client token | Lock everything for a century | Not closed: locks protect data, not space |
 | Root on one storage node | Destroy or alter its copies | Altered copies fail their hash; repair restores from the others |
 | A network partition | Split the cluster | Only the side with a Raft majority commits; the other side can still serve reads of chunks it holds |
 | A stolen cluster token | Speak Raft: forge votes, entries, a snapshot | Raft traffic is signed by each replica's own key; the token is not enough |

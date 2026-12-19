@@ -18,7 +18,7 @@ architecture, the threat model and the plan.
 | M2 | Raft, with a simulation tester | done |
 | M3 | Metadata on Raft; failure detection | done |
 | M4 | Repair, rebalance, chaos test | done |
-| M5 | Locks, retention, GC | |
+| M5 | Locks, retention, GC | done |
 | M6 | Hardening and numbers | |
 | M7 | Ops assistant; a Rewind backend | |
 
@@ -108,8 +108,10 @@ vm members                                 # health, silence, what each last rep
   takes. The state keeps a budget of the bytes its snapshot takes,
   counting JSON's escapes and base64's growth, and refuses what would
   pass it, besides caps of 1,000 members and 30,000 backups and member
-  URLs of 512 bytes. A full state built of the worst names allowed fits in
-  one message. Retention, in M5, keeps the catalog under its caps.
+  URLs of 512 bytes. Room is set aside for collection, so a full catalog
+  can still be collected. A full state built of the worst names allowed,
+  with every policy, session, sweep and condemned chunk it may hold, fits
+  in one message. Retention keeps the catalog under its caps.
 - **Failure detection.** Every node sends the leader a heartbeat each
   second. When each was last heard stays in the leader's memory; only a
   change of health goes through Raft. A node turns suspect after 5 s of
@@ -126,6 +128,132 @@ vm members                                 # health, silence, what each last rep
   - a node going silent: suspect, then dead, then alive again; a failover
     that kills no live node;
   - `scripts/meta.sh`: five real processes, killed with `kill -9`.
+
+## Locks, retention and collection (`meta/`)
+
+A backup is locked until its retention ends, and no call deletes it before
+then, whoever makes it. What no backup uses is collected, without ever
+taking a chunk a backup still needs, even one an upload in progress is
+counting on.
+
+```
+vm policy laptop -lock 30d -keep-daily 7 -keep-weekly 4   # the lock may only grow
+vm put -set laptop ~/src       # locked for 30 days from now
+vm backups laptop              # each with the time it is locked until
+vm lock laptop ID 365d         # lock one longer; never shorter
+vm forget laptop ID            # refused until its lock ends
+vm gc                          # how far collection has got
+```
+
+- **Locks.** A set's policy locks every backup committed to it, from the
+  commit. A lock can be lengthened, never shortened, and a policy's lock
+  can only grow, as S3 Object Lock's compliance mode works. A backup can
+  be forgotten only once its lock has ended: by `vm forget`, or by
+  retention. Committing the same tree again, which is the same backup,
+  locks it afresh, so a set backed up daily without changes stays locked.
+- **Retention** keeps, per set, the newest N backups and the newest of
+  each of the last N days, ISO weeks and months (UTC), any rule keeping a
+  backup keeping it. The leader forgets what no rule keeps, once its lock
+  has ended, and nothing if no rule is set.
+- **Collection** runs on the leader, every hour by default, in rounds
+  ordered by Raft:
+  1. *Condemn:* the chunks the nodes list that no backup's manifest uses.
+  2. *Sweep*, after a grace (24 h by default): those still unused, as of
+     the catalog the leader read them from. A backup committed since
+     makes the state refuse the sweep; the next round works it out again.
+  3. *Delete:* while the sweep is pending, each node listing a doomed
+     chunk is told, in its heartbeat's answer, to delete it. The sweep is
+     finished once every live node has been listed since it began without
+     one, and no delete has been handed out for 30 s.
+
+  A manifest that cannot be read stops the round: what it uses is
+  unknown. Repair leaves doomed chunks alone.
+- **Uploads and collection do not race.** The danger is an upload that
+  finds a chunk stored, sends nothing, and commits after that chunk was
+  deleted. So every upload runs in a session, begun in the metadata
+  before the first chunk:
+  - a session cannot begin while a sweep is pending, and a commit is
+    refused, as swept, if a sweep was pending when its session began or
+    finished since. The client uploads again in a new session, sending
+    only what the sweep took. `vm put` does this by itself, and waits
+    while a sweep is pending;
+  - a node's deletes expire 20 s after they arrive, inside the leader's
+    30 s wait, so none lands after the sweep has finished;
+  - a delete takes only a copy written before it arrived, so a chunk
+    written again since, by an upload that needs it, stays;
+  - a used session is kept until it expires, so a commit sent again late
+    cannot bring back a backup forgotten, and swept, since.
+- **Tested:**
+  - the state machine: every call a stolen token can make against a
+    locked backup (forget it, a second before its lock ends too, shorten
+    its lock, weaken the policy, lock it past 100 years, set rules that
+    keep nothing) is refused or changes nothing; sessions; rounds; a
+    commit across a sweep in each of the ways it can overlap; a full state
+    of every member, backup, policy, session, sweep and condemned chunk
+    the budget lets in still fits in one Raft message;
+  - **the protocol, simulated:** uploads that deduplicate, against
+    collection, one step at a time from a seed, with the real state
+    machine and the nodes, leader and network modelled: deletes in flight
+    for up to 8 steps, nodes going down and coming back, backups forgotten
+    at random. After every step, every chunk of every backup in the
+    catalog is on some node. 300 seeds: 1,762 backups committed, 2,089
+    commits refused as swept and sent again, 2,262 copies collected, no
+    chunk lost. Take the expiry away and 4 of the 300 seeds lose a chunk;
+    take the receipt rule away too and 98 do;
+  - the worker: a delete takes a copy written before it came, not one
+    written since, and nothing once it has waited past its expiry;
+  - whole clusters: a forgotten backup's own chunks go from every disk
+    and the ones it shared stay; three backups locked for 15 s survive
+    every call above and ten rounds of collection and retention, then
+    retention keeps the newest and the rest is collected; three uploaders
+    back up overlapping trees for 6 s while collection runs every 200 ms
+    and backups are forgotten as they go: every backup in the catalog
+    restores, and the disks end holding only what those use;
+  - `scripts/gc.sh`: three real processes collecting every second. A
+    locked backup cannot be forgotten nor its lock shortened; a forgotten
+    one's own chunks go from every disk; both others restore.
+- **Checked against bugs planted on purpose.** Each of these fails a test:
+
+  | Planted | Caught by |
+  |---|---|
+  | Commit whatever sweeps ran | the simulation |
+  | Commit a session begun before a sweep that has finished since | the simulation; state tests |
+  | Sweep with a backup committed after the references were read | the simulation; state tests |
+  | Sweep a chunk its round never condemned | state tests |
+  | Sweep before the grace | state tests |
+  | Forget a locked backup | state tests |
+  | Let a policy's lock shrink | state tests |
+  | Let a lock shorten | state tests |
+  | Commit twice in one session | state tests |
+  | Commit the same backup again without locking it afresh | state tests |
+  | Let retention forget a locked backup | state tests |
+  | Retention keeping no newest backups | retention tests |
+  | Delete a copy written after the delete came | worker tests |
+  | Never let a delete expire | worker tests |
+  | Leave a backup's manifest out of what it uses | the cluster tests |
+  | Hand out no deletes | the cluster tests |
+  | Plan repairs for chunks being swept | planner tests |
+
+  Leaving the leader's doomed chunks out of the plan is not caught by the
+  cluster tests, and is not a safety rule: a copy repair writes during a
+  sweep is newer than the delete, so it stays, and a later delete takes
+  it. The sweep only takes longer.
+- **Known limits:**
+  - a token holder can open the most sessions the state holds, a
+    thousand, each lasting a day, and no other upload can begin until
+    they expire; like filling the catalog, it is a denial of service a
+    token allows;
+  - a set with no policy locks nothing: its backups can be forgotten by
+    anyone with the token;
+  - locks run on the leader's clock: a leader whose clock is far ahead
+    ends locks early. Run NTP. A clock that cannot be trusted is root on
+    the leader, out of scope;
+  - while a sweep is pending, about the 30 s wait after its last delete,
+    no upload can begin. One round runs an hour, so uploads wait now and
+    then;
+  - a token holder can lock backups for up to 100 years, or commit them
+    again, so storage is never freed: locks protect data, not space;
+  - a round condemns at most 20,000 chunks.
 
 ## Repair (`repair/`)
 
@@ -320,7 +448,9 @@ The metadata rests on Raft, implemented here.
   has the same id.
 - **Write once.** A chunk is hashed as it arrives and refused if it does not
   match its name. It is synced, linked into place (a link never replaces a
-  file), made read-only, and its directory synced. The API has no delete.
+  file), made read-only, and its directory synced. The API has no delete:
+  only repair's checked drops and collection's deletes, in a heartbeat's
+  answer, remove a copy.
 - **Checked on every read.** A copy that does not hash to its name is never
   served. It goes to quarantine and the read gets a 404, so a client takes
   another copy. A good copy sent again replaces it.
@@ -354,6 +484,7 @@ scripts/e2e.sh DIR       # one node: back up DIR, restore, compare, damage a chu
 scripts/cluster.sh DIR   # five nodes, killed with kill -9 two at a time
 scripts/meta.sh DIR      # five nodes with metadata: a node and the leader killed
 scripts/chaos.sh DIR     # five nodes repairing themselves after kills and rot
+scripts/gc.sh DIR        # three nodes: a locked backup holds, a forgotten one is collected
 ```
 
 Offline, no network.

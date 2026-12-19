@@ -25,7 +25,7 @@ func (c *cluster) backup(src string) chunk.Hash {
 	ctx := c.ctx()
 	cl, err := c.chunks(ctx)
 	must(c.t, err)
-	b, err := client.Put(ctx, cl, src)
+	b, err := c.meta.Backup(ctx, cl, "s", src)
 	must(c.t, err)
 	return b.ID
 }
@@ -58,6 +58,7 @@ func (c *cluster) done() repair.Counts {
 	for _, n := range st.Nodes {
 		sum.Copied += n.Done.Copied
 		sum.Dropped += n.Done.Dropped
+		sum.Collected += n.Done.Collected
 		sum.Failed += n.Done.Failed
 	}
 	return sum
@@ -173,7 +174,7 @@ func chaos(t *testing.T, seed uint64) {
 				cl, err := c.chunks(ctx)
 				if err == nil {
 					var b client.Backup
-					if b, err = client.Put(ctx, cl, src); err == nil {
+					if b, err = c.meta.Backup(ctx, cl, "s", src); err == nil {
 						mu.Lock()
 						backups = append(backups, kept{b.ID, src})
 						mu.Unlock()
