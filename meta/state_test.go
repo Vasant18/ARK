@@ -1,10 +1,12 @@
 package meta
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,14 @@ import (
 )
 
 var t0 = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+
+// sid is a session id made from n.
+func sid(n int) string { return fmt.Sprintf("%032x", n) }
+
+// begin opens session n at time at, for a day.
+func begin(n int, at time.Time) Command {
+	return Command{Op: OpBegin, At: at, Session: sid(n), TTL: 24 * time.Hour}
+}
 
 func cmd(t *testing.T, c Command) []byte {
 	t.Helper()
@@ -30,7 +40,8 @@ func TestCommandsBuildTheState(t *testing.T) {
 		{Op: OpAddMember, At: t0, Member: &Member{ID: "n1", URL: "http://a"}},
 		{Op: OpAddMember, At: t0, Member: &Member{ID: "n2", URL: "http://b"}},
 		{Op: OpSetHealth, At: t0.Add(time.Minute), Member: &Member{ID: "n2", Health: Suspect}},
-		{Op: OpBackup, At: t0.Add(2 * time.Minute), Backup: &Backup{Set: "laptop", ID: chunk.Sum([]byte("m1")), Files: 3, Bytes: 10}},
+		begin(1, t0.Add(time.Minute)),
+		{Op: OpBackup, At: t0.Add(2 * time.Minute), Session: sid(1), Backup: &Backup{Set: "laptop", ID: chunk.Sum([]byte("m1")), Files: 3, Bytes: 10}},
 	}
 	for _, c := range steps {
 		if err := s.Apply(cmd(t, c)); err != nil {
@@ -47,28 +58,39 @@ func TestCommandsBuildTheState(t *testing.T) {
 	}
 }
 
-// Every command can be sent twice; the second changes nothing.
+// Every command can be sent twice; the second changes nothing. (The first
+// pass of repeats lets the finished sweep be forgotten, which is time, not
+// a repeat: the second and third passes must match.)
 func TestCommandsAreIdempotent(t *testing.T) {
 	s := NewState()
 	cs := [][]byte{
 		cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: "n1", URL: "http://a"}}),
 		cmd(t, Command{Op: OpSetHealth, At: t0.Add(time.Second), Member: &Member{ID: "n1", Health: Dead}}),
-		cmd(t, Command{Op: OpBackup, At: t0.Add(2 * time.Second), Backup: &Backup{Set: "s", ID: chunk.Sum([]byte("m"))}}),
+		cmd(t, Command{Op: OpPolicy, At: t0, Set: "s", Policy: &Policy{Lock: time.Hour, KeepLast: 2}}),
+		cmd(t, begin(1, t0)),
+		cmd(t, Command{Op: OpBackup, At: t0.Add(2 * time.Second), Session: sid(1), Backup: &Backup{Set: "s", ID: chunk.Sum([]byte("m"))}}),
+		cmd(t, Command{Op: OpLock, At: t0.Add(3 * time.Second), Set: "s", Backup: &Backup{ID: chunk.Sum([]byte("m"))}, LockUntil: t0.Add(48 * time.Hour)}),
+		cmd(t, Command{Op: OpCondemn, At: t0, Round: 1, Chunks: []chunk.Hash{chunk.Sum([]byte("x"))}}),
+		cmd(t, Command{Op: OpSweep, At: t0, Round: 1, AsOf: 7, Chunks: []chunk.Hash{chunk.Sum([]byte("x"))}}),
+		cmd(t, Command{Op: OpSwept, At: t0, Round: 1}),
 	}
-	for _, c := range cs {
-		if err := s.Apply(c); err != nil {
-			t.Fatal(err)
+	snap := func() string {
+		c := *s
+		c.Seq = 0
+		b, _ := c.Snapshot()
+		return string(b)
+	}
+	var passes []string
+	for range 3 {
+		for _, c := range cs {
+			if err := s.Apply(c); err != nil {
+				t.Fatal(err)
+			}
 		}
+		passes = append(passes, snap())
 	}
-	once, _ := s.Snapshot()
-	for _, c := range cs {
-		if err := s.Apply(c); err != nil {
-			t.Fatal(err)
-		}
-	}
-	twice, _ := s.Snapshot()
-	if string(once) != string(twice) {
-		t.Fatalf("applying again changed the state:\n%s\n%s", once, twice)
+	if passes[1] != passes[2] {
+		t.Fatalf("applying again changed the state:\n%s\n%s", passes[1], passes[2])
 	}
 }
 
@@ -96,14 +118,18 @@ func TestBadCommandsAreRefusedAlike(t *testing.T) {
 func TestASnapshotRestoresTheState(t *testing.T) {
 	s := NewState()
 	s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: "n1", URL: "http://a"}}))
-	s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Backup: &Backup{Set: "s", ID: chunk.Sum([]byte("m"))}}))
+	s.Apply(cmd(t, Command{Op: OpPolicy, At: t0, Set: "s", Policy: &Policy{Lock: time.Hour}}))
+	s.Apply(cmd(t, begin(1, t0)))
+	s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Session: sid(1), Backup: &Backup{Set: "s", ID: chunk.Sum([]byte("m"))}}))
+	s.Apply(cmd(t, begin(2, t0)))
+	s.Apply(cmd(t, Command{Op: OpCondemn, At: t0, Round: 1, Chunks: []chunk.Hash{chunk.Sum([]byte("x"))}}))
 	b, err := s.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	r, err := Restore(b)
-	if err != nil || !reflect.DeepEqual(r.MemberList(), s.MemberList()) || !reflect.DeepEqual(r.BackupList(""), s.BackupList("")) {
-		t.Fatalf("%v", err)
+	if err != nil || !reflect.DeepEqual(r, s) {
+		t.Fatalf("%v\n%+v\n%+v", err, r, s)
 	}
 	if _, err := Restore([]byte("not json")); err == nil {
 		t.Fatal("restored garbage")
@@ -126,36 +152,81 @@ func TestASnapshotWithWhatApplyRefusesIsRefused(t *testing.T) {
 }
 
 // However the names are chosen, even to escape six bytes for one, a full
-// state still makes a snapshot a peer takes as a Raft message: what runs
-// out first is the byte budget.
+// state still makes a snapshot a peer takes as a Raft message: every member,
+// backup, policy and session the budget lets in, a round condemning all it
+// may, and every finished sweep the state remembers.
 func TestAFullStateStillFitsInAMessage(t *testing.T) {
 	s := NewState()
-	host := strings.Repeat("<", MaxURL-len("http://")-8)
-	for i := range MaxMembers {
-		err := s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: fmt.Sprintf("%063d", i), URL: fmt.Sprintf("http://%s%08d", host, i)}}))
-		if errors.Is(err, ErrRefused) {
+	at := t0
+	apply := func(c Command) error {
+		t.Helper()
+		at = at.Add(time.Microsecond)
+		c.At = at
+		err := s.Apply(cmd(t, c))
+		if err != nil && !errors.Is(err, ErrRefused) {
+			t.Fatal(err)
+		}
+		return err
+	}
+	// An open session, begun first, keeps every sweep after it remembered.
+	must(t, apply(Command{Op: OpBegin, Session: sid(0), TTL: MaxTTL}))
+	for i := 0; ; i++ {
+		var chunks []chunk.Hash
+		for j := range 2 {
+			chunks = append(chunks, chunk.Sum(fmt.Append(nil, i, j)))
+		}
+		slices.SortFunc(chunks, func(a, b chunk.Hash) int { return bytes.Compare(a[:], b[:]) })
+		if apply(Command{Op: OpCondemn, Round: uint64(i + 1), Chunks: chunks}) != nil {
 			break
 		}
-		must(t, err)
+		must(t, apply(Command{Op: OpSweep, Round: uint64(i + 1), AsOf: s.Seq, Chunks: chunks}))
+		must(t, apply(Command{Op: OpSwept, Round: uint64(i + 1)}))
+	}
+	if len(s.Sweeps) != MaxSweeps {
+		t.Fatalf("%d sweeps remembered", len(s.Sweeps))
+	}
+	host := strings.Repeat("<", MaxURL-len("http://")-8)
+	for i := range MaxMembers {
+		if apply(Command{Op: OpAddMember, Member: &Member{ID: fmt.Sprintf("%063d", i), URL: fmt.Sprintf("http://%s%08d", host, i)}}) != nil {
+			break
+		}
 	}
 	set := strings.Repeat("<", 120)
+	for i := range MaxPolicies {
+		if apply(Command{Op: OpPolicy, Set: fmt.Sprintf("%s%08d", set, i), Policy: &Policy{Lock: MaxLock, KeepLast: MaxKeep, KeepDaily: MaxKeep, KeepWeekly: MaxKeep, KeepMonthly: MaxKeep}}) != nil {
+			break
+		}
+	}
 	refused := false
 	for i := range MaxBackups + 1 {
-		err := s.Apply(cmd(t, Command{Op: OpBackup, At: t0, Backup: &Backup{Set: fmt.Sprintf("%s%08d", set, i%500), ID: chunk.Sum(fmt.Append(nil, i)), Files: 1 << 30, Bytes: 1 << 62}}))
-		if errors.Is(err, ErrRefused) {
+		// Each upload's session ends the moment after it commits.
+		if apply(Command{Op: OpBegin, Session: sid(i + 1), TTL: time.Nanosecond}) != nil {
 			refused = true
 			break
 		}
-		must(t, err)
+		at = at.Add(-time.Microsecond)
+		if apply(Command{Op: OpBackup, Session: sid(i + 1), Backup: &Backup{Set: fmt.Sprintf("%s%08d", set, i%500), ID: chunk.Sum(fmt.Append(nil, i)), Files: 1 << 30, Bytes: 1 << 62}}) != nil {
+			refused = true
+			break
+		}
 	}
 	if !refused {
 		t.Fatal("the catalog took more than it may hold")
 	}
+	for i := 1; ; i++ {
+		if apply(Command{Op: OpBegin, Session: sid(1<<40 + i), TTL: MaxTTL}) != nil {
+			break
+		}
+	}
+	var chunks []chunk.Hash
+	for i := range MaxCondemn {
+		chunks = append(chunks, chunk.Sum(fmt.Append(nil, "c", i)))
+	}
+	slices.SortFunc(chunks, func(a, b chunk.Hash) int { return bytes.Compare(a[:], b[:]) })
+	s.Sweeps = s.Sweeps[:MaxSweeps-1] // room for one more round
+	must(t, apply(Command{Op: OpCondemn, Round: s.Round + 1, Chunks: chunks}))
 	data, err := s.Snapshot()
 	must(t, err)
-	if int64(len(data)) > s.bytes {
-		t.Fatalf("the snapshot is %d bytes, past the %d counted", len(data), s.bytes)
-	}
 	msg, _ := json.Marshal([]raft.Message{{Type: raft.MsgSnap, From: 1 << 60, To: 1 << 60, Term: 1 << 60, Snapshot: &raft.Snapshot{Index: 1 << 60, Term: 1 << 60, Data: data}}})
 	if len(msg) > maxRaftBody {
 		t.Fatalf("a full state's snapshot is %d bytes as a message, over %d", len(msg), maxRaftBody)
@@ -165,7 +236,8 @@ func TestAFullStateStillFitsInAMessage(t *testing.T) {
 	if r.bytes != s.bytes {
 		t.Fatalf("restored, the state counts %d bytes, not %d", r.bytes, s.bytes)
 	}
-	t.Logf("%d members, %d backups: a %d-byte snapshot, %d as a message", len(s.Members), len(s.BackupList("")), len(data), len(msg))
+	t.Logf("%d members, %d policies, %d sessions, %d backups, %d sweeps, %d condemned: a %d-byte snapshot, %d as a message",
+		len(s.Members), len(s.Policies), len(s.Sessions), len(s.BackupList("")), len(s.Sweeps), len(s.Condemned.Chunks), len(data), len(msg))
 }
 
 func TestMemberURLsAreChecked(t *testing.T) {

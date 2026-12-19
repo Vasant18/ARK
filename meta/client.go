@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/vaultmesh/client"
 	"github.com/Vasant18/vaultmesh/repair"
 )
 
@@ -80,7 +82,7 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 			// A 421 may point somewhere: follow it once before moving on.
 		hops:
 			for hop := 0; hop < 2 && u != ""; hop++ {
-				status, msg, leader, err := c.once(ctx, method, u+path, body, out)
+				status, msg, leader, code, err := c.once(ctx, method, u+path, body, out)
 				switch {
 				case err == nil && status/100 == 2:
 					c.setLeader(u)
@@ -93,6 +95,12 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 						u = leader
 					}
 					continue
+				case err == nil && status == http.StatusConflict && code == "swept":
+					return fmt.Errorf("%w: %w", ErrConflict, ErrSwept)
+				case err == nil && status == http.StatusConflict && code == "sweeping":
+					return fmt.Errorf("%w: %w", ErrConflict, ErrSweeping)
+				case err == nil && status == http.StatusConflict && code == "locked":
+					return fmt.Errorf("%w: %w: %s", ErrConflict, ErrLocked, msg)
 				case err == nil && status == http.StatusConflict:
 					return fmt.Errorf("%w: %s", ErrConflict, msg)
 				case err == nil && status == http.StatusUnauthorized:
@@ -120,10 +128,10 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 	}
 }
 
-func (c *Client) once(ctx context.Context, method, u string, body []byte, out any) (int, string, string, error) {
+func (c *Client) once(ctx context.Context, method, u string, body []byte, out any) (int, string, string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
-		return 0, "", "", err
+		return 0, "", "", "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
@@ -131,24 +139,24 @@ func (c *Client) once(ctx context.Context, method, u string, body []byte, out an
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, "", "", err
+		return 0, "", "", "", err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return 0, "", "", err
+		return 0, "", "", "", err
 	}
 	if resp.StatusCode/100 == 2 {
 		if out != nil {
 			if err := json.Unmarshal(raw, out); err != nil {
-				return 0, "", "", fmt.Errorf("%s: %w", u, err)
+				return 0, "", "", "", fmt.Errorf("%s: %w", u, err)
 			}
 		}
-		return resp.StatusCode, "", "", nil
+		return resp.StatusCode, "", "", "", nil
 	}
 	var e NotLeader
 	json.Unmarshal(raw, &e)
-	return resp.StatusCode, printable(e.Error), strings.TrimRight(e.Leader, "/"), nil
+	return resp.StatusCode, printable(e.Error), strings.TrimRight(e.Leader, "/"), e.Code, nil
 }
 
 func printable(s string) string {
@@ -172,9 +180,85 @@ func (c *Client) Members(ctx context.Context) ([]Member, error) {
 	return out, err
 }
 
-// RecordBackup adds a backup to the catalog.
-func (c *Client) RecordBackup(ctx context.Context, b Backup) error {
-	return c.call(ctx, http.MethodPost, "/v1/meta/backups", b, nil)
+// Begin opens an upload's session.
+func (c *Client) Begin(ctx context.Context) (Began, error) {
+	var out Began
+	err := c.call(ctx, http.MethodPost, "/v1/meta/sessions", struct{}{}, &out)
+	return out, err
+}
+
+// RecordBackup commits a backup uploaded in session to the catalog. If a
+// sweep ran during the upload, the error is ErrSwept: upload it again, in
+// a new session.
+func (c *Client) RecordBackup(ctx context.Context, b Backup, session string) error {
+	return c.call(ctx, http.MethodPost, "/v1/meta/backups", Commit{Backup: b, Session: session}, nil)
+}
+
+// Backup backs up src to the chunks cs and commits it to set: it begins a
+// session, uploads, and commits; if a sweep ran meanwhile it does it all
+// again, up to five times, sending only what the sweep took. While a sweep
+// is under way it waits to begin.
+func (c *Client) Backup(ctx context.Context, cs client.Chunks, set, src string) (client.Backup, error) {
+	var err error
+	for range 5 {
+		var se Began
+		wait := 100 * time.Millisecond
+		for {
+			if se, err = c.Begin(ctx); !errors.Is(err, ErrSweeping) {
+				break
+			}
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return client.Backup{}, fmt.Errorf("waiting for a sweep to finish: %w", ctx.Err())
+			}
+			wait = min(2*wait, 2*time.Second)
+		}
+		if err != nil {
+			return client.Backup{}, err
+		}
+		var b client.Backup
+		if b, err = client.Put(ctx, cs, src); err != nil {
+			return b, err
+		}
+		err = c.RecordBackup(ctx, Backup{Set: set, ID: b.ID, Files: b.Files, Bytes: b.Bytes}, se.Session)
+		if !errors.Is(err, ErrSwept) {
+			if err != nil {
+				return b, fmt.Errorf("stored as %s, but not recorded in the catalog: %w", b.ID, err)
+			}
+			return b, nil
+		}
+	}
+	return client.Backup{}, err
+}
+
+// Forget removes a backup from the catalog, if its lock has ended.
+func (c *Client) Forget(ctx context.Context, set string, id chunk.Hash) error {
+	return c.call(ctx, http.MethodDelete, "/v1/meta/backups?"+url.Values{"set": {set}, "id": {id.String()}}.Encode(), nil, nil)
+}
+
+// Lock lengthens a backup's lock to until; a lock is never shortened.
+func (c *Client) Lock(ctx context.Context, set string, id chunk.Hash, until time.Time) error {
+	return c.call(ctx, http.MethodPost, "/v1/meta/locks", LockRequest{Set: set, ID: id, Until: until}, nil)
+}
+
+// SetPolicy sets a set's retention; its lock may only grow.
+func (c *Client) SetPolicy(ctx context.Context, set string, p Policy) error {
+	return c.call(ctx, http.MethodPost, "/v1/meta/policies", SetPolicy{Set: set, Policy: p}, nil)
+}
+
+// Policies is every set's policy.
+func (c *Client) Policies(ctx context.Context) (map[string]Policy, error) {
+	out := map[string]Policy{}
+	err := c.call(ctx, http.MethodGet, "/v1/meta/policies", nil, &out)
+	return out, err
+}
+
+// GC is how far collection has got.
+func (c *Client) GC(ctx context.Context) (GCStatus, error) {
+	var out GCStatus
+	err := c.call(ctx, http.MethodGet, "/v1/meta/gc", nil, &out)
+	return out, err
 }
 
 // Backups lists the catalog, or one set of it.

@@ -37,6 +37,13 @@ type repairer struct {
 	// once. A slow node's listing holds up only its own.
 	listing map[string]bool
 	slots   chan struct{}
+	// pending is the chunks of the sweep under way, by round: repair
+	// leaves them alone, and the nodes listing them are told to delete
+	// them. sweepSeen is when this leader first saw each sweep, and
+	// collectGiven when it last handed out a delete.
+	pending      map[chunk.Hash]uint64
+	sweepSeen    map[uint64]time.Time
+	collectGiven time.Time
 }
 
 // listing is one node's chunks, as the leader last listed them.
@@ -68,6 +75,7 @@ func (r *repairer) reset(term uint64) {
 		r.gens, r.counts, r.lists = map[string]node.Gen{}, map[string]repair.Counts{}, map[string]*listing{}
 		r.plan, r.at, r.given = repair.Plan{}, time.Time{}, map[given]time.Time{}
 		r.listing = map[string]bool{}
+		r.pending, r.sweepSeen, r.collectGiven = map[chunk.Hash]uint64{}, map[uint64]time.Time{}, time.Time{}
 	}
 	if r.slots == nil {
 		r.slots = make(chan struct{}, 4)
@@ -83,22 +91,39 @@ func (r *repairer) heard(term uint64, hb Heartbeat) {
 }
 
 // take hands out up to n of a node's tasks, most urgent first, skipping
-// those given lately.
+// those given lately: its repairs, then deletes for the chunks of the
+// sweep under way that its listing holds.
 func (r *repairer) take(term uint64, id string, n int, now time.Time, timeout time.Duration) []repair.Task {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reset(term)
 	var out []repair.Task
-	for _, t := range r.plan.Tasks[id] {
+	give := func(t repair.Task) bool {
 		if len(out) == n {
-			break
+			return false
 		}
 		g := given{id, t.Kind, t.Chunk}
 		if until, ok := r.given[g]; ok && now.Before(until) {
-			continue
+			return true
 		}
 		r.given[g] = now.Add(timeout)
 		out = append(out, t)
+		if t.Kind == repair.Collect {
+			r.collectGiven = now
+		}
+		return true
+	}
+	for _, t := range r.plan.Tasks[id] {
+		if !give(t) {
+			return out
+		}
+	}
+	if l := r.lists[id]; l != nil {
+		for h, round := range r.pending {
+			if _, held := l.chunks[h]; held && !give(repair.Task{Kind: repair.Collect, Chunk: h, Round: round}) {
+				break
+			}
+		}
 	}
 	return out
 }
@@ -146,8 +171,9 @@ func (s *Server) repairRound(term uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), max(s.cfg.RepairEvery*5, 10*time.Second))
 	defer cancel()
 	var members []Member
+	var pending map[chunk.Hash]uint64
 	got := make(chan struct{})
-	if s.do(ctx, func() { members = s.state.MemberList(); close(got) }) != nil {
+	if s.do(ctx, func() { members, pending = s.state.MemberList(), s.state.Pending(); close(got) }) != nil {
 		return
 	}
 	select {
@@ -159,6 +185,13 @@ func (s *Server) repairRound(term uint64) {
 	s.rep.mu.Lock()
 	defer s.rep.mu.Unlock()
 	s.rep.reset(term)
+	s.rep.pending = pending
+	var sweepSince time.Time
+	for _, round := range pending {
+		if t := s.rep.sweepSeen[round]; t.After(sweepSince) {
+			sweepSince = t
+		}
+	}
 	for g, until := range s.rep.given {
 		if !now.Before(until) {
 			delete(s.rep.given, g)
@@ -171,7 +204,9 @@ func (s *Server) repairRound(term uint64) {
 		}
 		gen, heard := s.rep.gens[m.ID]
 		l := s.rep.lists[m.ID]
-		if heard && !s.rep.listing[m.ID] && (l == nil || !l.exact || l.gen != gen) && (l == nil || now.Sub(l.at) >= s.cfg.ListEvery) {
+		// A sweep is finished only on listings taken since it was seen.
+		changed := l == nil || !l.exact || l.gen != gen || (!sweepSince.IsZero() && !l.at.After(sweepSince))
+		if heard && !s.rep.listing[m.ID] && changed && (l == nil || now.Sub(l.at) >= s.cfg.ListEvery) {
 			s.rep.listing[m.ID] = true
 			go s.listInto(term, m)
 		}
@@ -181,7 +216,7 @@ func (s *Server) repairRound(term uint64) {
 		}
 		ms = append(ms, rm)
 	}
-	s.rep.plan, s.rep.at = repair.Make(ms, s.cfg.Replicas, nil), now
+	s.rep.plan, s.rep.at = repair.Make(ms, s.cfg.Replicas, func(h chunk.Hash) bool { _, doomed := pending[h]; return doomed }), now
 }
 
 // listInto lists a node, a few at a time, and keeps the listing if this

@@ -15,8 +15,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -38,6 +41,13 @@ const usage = `usage: vm [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-wri
   members                the storage nodes, and how the leader sees them
   member add ID URL      add a storage node
   repair                 every chunk's copies, as the leader sees them
+  forget SET ID          forget a backup once its lock has ended
+  lock SET ID UNTIL      lock a backup longer: a time, or a duration (90d)
+  policy SET [-lock 30d] [-keep-last N] [-keep-daily N] [-keep-weekly N] [-keep-monthly N]
+                         a set's retention: each backup's lock, which may
+                         only grow, and which backups retention keeps
+  policies               every set's policy
+  gc                     how far collection has got
   status                 every node's counts and last scrub
 
 With metadata (-meta or VAULTMESH_META: the metadata replicas), the storage
@@ -152,7 +162,19 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 			return err
 		}
 		src := fs.Arg(0)
-		b, err := client.Put(ctx, c, src)
+		name := *set
+		if name == "" {
+			abs, _ := filepath.Abs(src)
+			name = filepath.Base(abs)
+		}
+		var b client.Backup
+		if e.meta != nil {
+			// In a session, committed to the catalog, and uploaded again if
+			// a sweep ran meanwhile.
+			b, err = e.meta.Backup(ctx, c, name, src)
+		} else {
+			b, err = client.Put(ctx, c, src)
+		}
 		if err != nil {
 			return err
 		}
@@ -162,17 +184,86 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 		fmt.Printf("%d files, %d bytes in %d chunks (%d distinct); sent %d chunks, %d bytes, each to %d nodes (%d needed)\n",
 			b.Files, b.Bytes, b.Chunks, b.Unique, b.Sent, b.SentSize, c.Replicas(), c.Writes())
 		if e.meta != nil {
-			name := *set
-			if name == "" {
-				abs, _ := filepath.Abs(src)
-				name = filepath.Base(abs)
-			}
-			if err := e.meta.RecordBackup(ctx, meta.Backup{Set: name, ID: b.ID, Files: b.Files, Bytes: b.Bytes}); err != nil {
-				return fmt.Errorf("stored as %s, but not recorded in the catalog: %w", b.ID, err)
-			}
 			fmt.Println(clean("recorded in set " + name))
 		}
 		fmt.Println(b.ID)
+		return nil
+	case cmd == "forget" && len(args) == 2:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		id, err := chunk.ParseHash(args[1])
+		if err != nil {
+			return err
+		}
+		if err := e.meta.Forget(ctx, args[0], id); err != nil {
+			return err
+		}
+		fmt.Println("forgotten; collection deletes what no other backup uses")
+		return nil
+	case cmd == "lock" && len(args) == 3:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		id, err := chunk.ParseHash(args[1])
+		if err != nil {
+			return err
+		}
+		until, err := when(args[2])
+		if err != nil {
+			return err
+		}
+		if err := e.meta.Lock(ctx, args[0], id, until); err != nil {
+			return err
+		}
+		fmt.Println("locked until at least", until.Local().Format(time.DateTime))
+		return nil
+	case cmd == "policy" && len(args) >= 1:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		fs := flag.NewFlagSet("policy", flag.ExitOnError)
+		lock := fs.String("lock", "0", "how long each backup is locked: 30d, 12h; may only grow")
+		var p meta.Policy
+		fs.IntVar(&p.KeepLast, "keep-last", 0, "keep the newest N")
+		fs.IntVar(&p.KeepDaily, "keep-daily", 0, "keep the newest of each of the last N days")
+		fs.IntVar(&p.KeepWeekly, "keep-weekly", 0, "keep the newest of each of the last N weeks")
+		fs.IntVar(&p.KeepMonthly, "keep-monthly", 0, "keep the newest of each of the last N months")
+		fs.Parse(args[1:])
+		var err error
+		if p.Lock, err = duration(*lock); err != nil {
+			return err
+		}
+		if err := e.meta.SetPolicy(ctx, args[0], p); err != nil {
+			return err
+		}
+		fmt.Println(clean(fmt.Sprintf("set %s: %s", args[0], describe(p))))
+		return nil
+	case cmd == "policies" && len(args) == 0:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		ps, err := e.meta.Policies(ctx)
+		if err != nil {
+			return err
+		}
+		for _, set := range slices.Sorted(maps.Keys(ps)) {
+			fmt.Println(clean(fmt.Sprintf("%-20s %s", set, describe(ps[set]))))
+		}
+		return nil
+	case cmd == "gc" && len(args) == 0:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		g, err := e.meta.GC(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("round %d: %d chunks condemned, %d being swept; %d uploads open; %d backups forgotten by retention\n",
+			g.Round, g.Condemned, g.Sweeping, g.Sessions, g.Forgotten)
+		if g.Error != "" {
+			fmt.Println(clean("last round stopped: " + g.Error))
+		}
 		return nil
 	case cmd == "backups" && len(args) <= 1:
 		if err := e.needMeta(cmd); err != nil {
@@ -187,7 +278,11 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 			return err
 		}
 		for _, b := range bs {
-			fmt.Println(clean(fmt.Sprintf("%-20s %s  %s  %d files, %d bytes", b.Set, b.At.Local().Format(time.DateTime), b.ID, b.Files, b.Bytes)))
+			lock := ""
+			if !b.LockUntil.IsZero() {
+				lock = "  locked until " + b.LockUntil.Local().Format(time.DateTime)
+			}
+			fmt.Println(clean(fmt.Sprintf("%-20s %s  %s  %d files, %d bytes%s", b.Set, b.At.Local().Format(time.DateTime), b.ID, b.Files, b.Bytes, lock)))
 		}
 		return nil
 	case cmd == "members" && len(args) == 0:
@@ -284,6 +379,38 @@ func run(ctx context.Context, n *client.Cluster, cmd string, args []string) erro
 		return fmt.Errorf("unknown command or arguments: %s", strings.Join(append([]string{cmd}, args...), " "))
 	}
 	return nil
+}
+
+// duration reads 30d, 12h, 90m and the like.
+func duration(s string) (time.Duration, error) {
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		days, err := strconv.Atoi(n)
+		if err != nil || days < 0 {
+			return 0, fmt.Errorf("%q: want a number of days, such as 30d", s)
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
+}
+
+// when reads a time, as RFC 3339 or as a duration from now.
+func when(s string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	d, err := duration(s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%q: want a time (2027-01-31T00:00:00Z) or a duration from now (90d)", s)
+	}
+	return time.Now().Add(d), nil
+}
+
+func describe(p meta.Policy) string {
+	out := fmt.Sprintf("each backup locked for %v", p.Lock)
+	if p.KeepLast+p.KeepDaily+p.KeepWeekly+p.KeepMonthly == 0 {
+		return out + "; retention keeps everything"
+	}
+	return out + fmt.Sprintf("; keep last %d, daily %d, weekly %d, monthly %d", p.KeepLast, p.KeepDaily, p.KeepWeekly, p.KeepMonthly)
 }
 
 // clean keeps a stored path from moving the cursor or faking a line.

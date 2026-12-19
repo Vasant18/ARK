@@ -129,6 +129,16 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// record commits b in a session of its own.
+func record(t *testing.T, cl *Client, b Backup) error {
+	t.Helper()
+	se, err := cl.Begin(ctx(t))
+	if err != nil {
+		return err
+	}
+	return cl.RecordBackup(ctx(t), b, se.Session)
+}
+
 func backup(set string, i int) Backup {
 	return Backup{Set: set, ID: chunk.Sum(fmt.Appendf(nil, "manifest %d", i)), Files: i}
 }
@@ -139,7 +149,7 @@ func TestAClusterElectsAndKeepsTheCatalog(t *testing.T) {
 	for i := range 3 {
 		must(t, cl.AddMember(ctx(t), fmt.Sprintf("n%d", i), fmt.Sprintf("http://10.0.0.%d:7600", i)))
 	}
-	must(t, cl.RecordBackup(ctx(t), backup("laptop", 1)))
+	must(t, record(t, cl, backup("laptop", 1)))
 	ms, err := cl.Members(ctx(t))
 	must(t, err)
 	if len(ms) != 3 || ms[2].ID != "n2" || ms[2].Health != Alive {
@@ -159,7 +169,7 @@ func TestAClusterElectsAndKeepsTheCatalog(t *testing.T) {
 		}
 	}
 	direct := NewClient([]string{follower.ts.URL, lead.ts.URL}, token)
-	must(t, direct.RecordBackup(ctx(t), backup("laptop", 2)))
+	must(t, record(t, direct, backup("laptop", 2)))
 }
 
 // Members and backups survive the leader crashing; a new leader takes
@@ -169,11 +179,11 @@ func TestTheMetadataSurvivesALeaderCrash(t *testing.T) {
 	cl := c.client()
 	must(t, cl.AddMember(ctx(t), "n1", "http://a"))
 	for i := range 10 {
-		must(t, cl.RecordBackup(ctx(t), backup("s", i)))
+		must(t, record(t, cl, backup("s", i)))
 	}
 	old := c.leader()
 	c.crash(old)
-	must(t, cl.RecordBackup(ctx(t), backup("s", 10)))
+	must(t, record(t, cl, backup("s", 10)))
 	if c.leader() == old {
 		t.Fatal("the crashed replica still leads")
 	}
@@ -212,7 +222,7 @@ func TestALaggingReplicaCatchesUpFromASnapshot(t *testing.T) {
 	}
 	c.crash(down)
 	for i := range 80 {
-		must(t, cl.RecordBackup(ctx(t), backup("s", i)))
+		must(t, record(t, cl, backup("s", i)))
 	}
 	if c.leader().srv.Load().Status().SnapshotIndex == 0 {
 		t.Fatal("the leader never compacted")
@@ -237,7 +247,7 @@ func TestAReadSeesEveryWriteBeforeIt(t *testing.T) {
 	c := newMetaCluster(t, 3, 0)
 	cl := c.client()
 	for i := range 30 {
-		must(t, cl.RecordBackup(ctx(t), backup("s", i)))
+		must(t, record(t, cl, backup("s", i)))
 		bs, err := cl.Backups(ctx(t), "s")
 		must(t, err)
 		if len(bs) != i+1 {

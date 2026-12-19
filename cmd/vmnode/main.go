@@ -50,6 +50,9 @@ func main() {
 	raftKeys := flag.String("raft-keys", "", "every replica's public key, as N=hex,...")
 	suspect := flag.Duration("suspect-after", 5*time.Second, "silence after which the leader suspects a node")
 	dead := flag.Duration("dead-after", 30*time.Second, "silence after which the leader takes a node for dead")
+	gcEvery := flag.Duration("gc-every", time.Hour, "how often the metadata leader collects")
+	grace := flag.Duration("gc-grace", 24*time.Hour, "how long a chunk stays condemned before it is swept")
+	ttl := flag.Duration("session-ttl", 24*time.Hour, "how long an upload may take")
 	replicas := flag.Int("replicas", 3, "copies of each chunk the metadata leader keeps, as clients write them")
 	gen := flag.String("gen-raft-key", "", "write a new replica key to this file, print its public key, and exit")
 	flag.Parse()
@@ -68,7 +71,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: VAULTMESH_TOKEN=... vmnode -dir DIR [-listen ADDR] [-id ID -meta URL,...] [-raft-id N ...]")
 		os.Exit(2)
 	}
-	o := opts{dir: *dir, listen: *listen, every: *every, rate: *rate << 20, id: *id, suspect: *suspect, dead: *dead, replicas: *replicas}
+	o := opts{dir: *dir, listen: *listen, every: *every, rate: *rate << 20, id: *id, suspect: *suspect, dead: *dead, replicas: *replicas, gcEvery: *gcEvery, grace: *grace, ttl: *ttl}
 	if *metaURLs != "" {
 		o.meta = strings.Split(*metaURLs, ",")
 	}
@@ -93,6 +96,8 @@ type opts struct {
 	raft          *meta.Config
 	suspect, dead time.Duration
 	replicas      int
+	gcEvery       time.Duration
+	grace, ttl    time.Duration
 }
 
 // pairs reads N=value,N=value.
@@ -149,6 +154,7 @@ func run(o opts) error {
 	handler := srv.Handler()
 	if o.raft != nil {
 		o.raft.Token, o.raft.SuspectAfter, o.raft.DeadAfter, o.raft.Replicas = token, o.suspect, o.dead, o.replicas
+		o.raft.GCEvery, o.raft.Grace, o.raft.SessionTTL = o.gcEvery, o.grace, o.ttl
 		rep, err := meta.Open(*o.raft)
 		if err != nil {
 			return fmt.Errorf("the metadata replica: %w", err)

@@ -2,6 +2,8 @@ package meta
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,8 +20,14 @@ import (
 //	POST /v1/raft             messages from the other replicas, signed
 //	POST /v1/meta/members     add a storage node: {"id", "url"}
 //	GET  /v1/meta/members     the storage nodes, read through the leader
-//	POST /v1/meta/backups     record a backup: {"set", "id", "files", "bytes"}
+//	POST /v1/meta/sessions    begin an upload: answered {"session", "expires"}
+//	POST /v1/meta/backups     commit a backup: {"set", "id", "files", "bytes", "session"}
 //	GET  /v1/meta/backups     the backups, ?set= for one set
+//	DELETE /v1/meta/backups   forget one, once its lock has ended: ?set=&id=
+//	POST /v1/meta/locks       lengthen a backup's lock: {"set", "id", "until"}
+//	POST /v1/meta/policies    set a set's policy: {"set", "policy"}
+//	GET  /v1/meta/policies    every set's policy
+//	GET  /v1/meta/gc          how far collection has got
 //	POST /v1/meta/heartbeat   a storage node's heartbeat: {"id", "stats", "repair"};
 //	                          answered with its repair tasks: {"tasks"}
 //	GET  /v1/meta/health      the leader's view of every node
@@ -33,8 +41,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/raft", s.raftIn)
 	mux.HandleFunc("POST /v1/meta/members", s.addMember)
 	mux.HandleFunc("GET /v1/meta/members", s.members)
+	mux.HandleFunc("POST /v1/meta/sessions", s.beginSession)
 	mux.HandleFunc("POST /v1/meta/backups", s.addBackup)
 	mux.HandleFunc("GET /v1/meta/backups", s.backups)
+	mux.HandleFunc("DELETE /v1/meta/backups", s.forgetBackup)
+	mux.HandleFunc("POST /v1/meta/locks", s.lockBackup)
+	mux.HandleFunc("POST /v1/meta/policies", s.setPolicy)
+	mux.HandleFunc("GET /v1/meta/policies", s.policies)
+	mux.HandleFunc("GET /v1/meta/gc", s.gcStatus)
 	mux.HandleFunc("POST /v1/meta/heartbeat", s.heartbeat)
 	mux.HandleFunc("GET /v1/meta/health", s.health)
 	mux.HandleFunc("GET /v1/meta/repair", s.repairStatus)
@@ -57,7 +71,10 @@ func reply(w http.ResponseWriter, status int, v any) {
 
 // NotLeader is what a replica that does not lead answers.
 type NotLeader struct {
-	Error  string `json:"error"`
+	Error string `json:"error"`
+	// Code names a refusal a client acts on: "swept" (upload again),
+	// "sweeping" (begin again shortly) or "locked".
+	Code   string `json:"code,omitempty"`
 	Leader string `json:"leader,omitempty"`
 }
 
@@ -69,6 +86,12 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		reply(w, http.StatusMisdirectedRequest, NotLeader{Error: err.Error(), Leader: s.cfg.Peers[nl.Leader]})
 	case errors.As(err, &nl), errors.Is(err, errLost), errors.Is(err, errUnknown), errors.Is(err, errDropped):
 		reply(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+	case errors.Is(err, ErrSwept):
+		reply(w, http.StatusConflict, NotLeader{Error: err.Error(), Code: "swept"})
+	case errors.Is(err, ErrSweeping):
+		reply(w, http.StatusConflict, NotLeader{Error: err.Error(), Code: "sweeping"})
+	case errors.Is(err, ErrLocked):
+		reply(w, http.StatusConflict, NotLeader{Error: err.Error(), Code: "locked"})
 	case errors.Is(err, ErrRefused):
 		reply(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, context.DeadlineExceeded):
@@ -167,19 +190,104 @@ func (s *Server) members(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-func (s *Server) addBackup(w http.ResponseWriter, r *http.Request) {
-	var b Backup
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+// decode reads a small JSON body, or answers 400.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(v); err != nil {
 		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+		return false
 	}
+	return true
+}
+
+// propose proposes c, stamped now, and answers out, or the error.
+func (s *Server) propose(w http.ResponseWriter, r *http.Request, c Command, out any) {
 	ctx, cancel := timeout(r)
 	defer cancel()
-	if err := s.Propose(ctx, Command{Op: OpBackup, At: time.Now().UTC(), Backup: &b}); err != nil {
+	c.At = time.Now().UTC()
+	if err := s.Propose(ctx, c); err != nil {
 		s.fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, map[string]chunk.Hash{"recorded": b.ID})
+	reply(w, http.StatusOK, out)
+}
+
+// Began is an upload's session.
+type Began struct {
+	Session string    `json:"session"`
+	Expires time.Time `json:"expires"`
+}
+
+func (s *Server) beginSession(w http.ResponseWriter, r *http.Request) {
+	var b [16]byte
+	rand.Read(b[:])
+	id := hex.EncodeToString(b[:])
+	s.propose(w, r, Command{Op: OpBegin, Session: id, TTL: s.cfg.SessionTTL}, Began{Session: id, Expires: time.Now().Add(s.cfg.SessionTTL).UTC()})
+}
+
+// Commit is a backup, and the session it was uploaded in.
+type Commit struct {
+	Backup
+	Session string `json:"session"`
+}
+
+func (s *Server) addBackup(w http.ResponseWriter, r *http.Request) {
+	var c Commit
+	if decode(w, r, &c) {
+		b := Backup{Set: c.Set, ID: c.ID, Files: c.Files, Bytes: c.Bytes}
+		s.propose(w, r, Command{Op: OpBackup, Session: c.Session, Backup: &b}, map[string]chunk.Hash{"recorded": b.ID})
+	}
+}
+
+func (s *Server) forgetBackup(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, err := chunk.ParseHash(q.Get("id"))
+	if err != nil {
+		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.propose(w, r, Command{Op: OpForget, Set: q.Get("set"), Backup: &Backup{ID: id}}, map[string]chunk.Hash{"forgotten": id})
+}
+
+// LockRequest lengthens a backup's lock.
+type LockRequest struct {
+	Set   string     `json:"set"`
+	ID    chunk.Hash `json:"id"`
+	Until time.Time  `json:"until"`
+}
+
+func (s *Server) lockBackup(w http.ResponseWriter, r *http.Request) {
+	var l LockRequest
+	if decode(w, r, &l) {
+		s.propose(w, r, Command{Op: OpLock, Set: l.Set, Backup: &Backup{ID: l.ID}, LockUntil: l.Until}, map[string]time.Time{"until": l.Until})
+	}
+}
+
+// SetPolicy is a set's new policy.
+type SetPolicy struct {
+	Set    string `json:"set"`
+	Policy Policy `json:"policy"`
+}
+
+func (s *Server) setPolicy(w http.ResponseWriter, r *http.Request) {
+	var p SetPolicy
+	if decode(w, r, &p) {
+		s.propose(w, r, Command{Op: OpPolicy, Set: p.Set, Policy: &p.Policy}, p)
+	}
+}
+
+func (s *Server) policies(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	out := map[string]Policy{}
+	if err := s.Read(ctx, func(st *State) {
+		for set, p := range st.Policies {
+			out[set] = *p
+		}
+	}); err != nil {
+		s.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
 }
 
 func (s *Server) backups(w http.ResponseWriter, r *http.Request) {

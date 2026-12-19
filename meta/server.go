@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Vasant18/vaultmesh/chunk"
 	"github.com/Vasant18/vaultmesh/raft"
 )
 
@@ -49,6 +50,10 @@ type Config struct {
 	// (30 s).
 	RepairEvery, ListEvery, TaskTimeout time.Duration
 	TasksPerBeat                        int
+	// An upload's session lasts SessionTTL (24 h). The leader collects
+	// every GCEvery (1 h): it condemns what no backup uses, and sweeps
+	// what is still unused after Grace (24 h). Retention runs as often.
+	SessionTTL, GCEvery, Grace time.Duration
 }
 
 var (
@@ -87,6 +92,7 @@ type Server struct {
 	broken atomic.Pointer[error]
 	det    *detector
 	rep    *repairer
+	gc     *collector
 	// verifying holds, for each peer, the slots for its batches being read
 	// before their signatures can be checked: a forged claim in one peer's
 	// name cannot crowd out the others.
@@ -137,6 +143,18 @@ func Open(cfg Config) (*Server, error) {
 	if cfg.TasksPerBeat == 0 {
 		cfg.TasksPerBeat = 32
 	}
+	if cfg.SessionTTL == 0 {
+		cfg.SessionTTL = 24 * time.Hour
+	}
+	if cfg.GCEvery == 0 {
+		cfg.GCEvery = time.Hour
+	}
+	if cfg.Grace == 0 {
+		cfg.Grace = 24 * time.Hour
+	}
+	if cfg.SessionTTL > MaxTTL {
+		return nil, fmt.Errorf("meta: a session may last up to %v", MaxTTL)
+	}
 	if cfg.DeadAfter <= cfg.SuspectAfter {
 		return nil, errors.New("meta: a node must be suspect before it is dead")
 	}
@@ -179,7 +197,7 @@ func Open(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, wal: wal, node: node, state: NewState(), in: make(chan raft.Message, 1024), ops: make(chan func()),
 		stop: make(chan struct{}), done: make(chan struct{}), peers: map[uint64]*sender{},
 		waiting: map[uint64]waiter{}, reads: map[uint64]pendingRead{},
-		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}, rep: &repairer{}, verifying: map[uint64]chan struct{}{}}
+		det: &detector{suspectAfter: cfg.SuspectAfter, deadAfter: cfg.DeadAfter}, rep: &repairer{}, gc: &collector{manifests: map[chunk.Hash][]chunk.Hash{}}, verifying: map[uint64]chan struct{}{}}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for id, url := range cfg.Peers {
 		if id != cfg.ID {
@@ -193,9 +211,10 @@ func Open(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	go s.run()
-	s.detectDone.Add(2)
+	s.detectDone.Add(3)
 	go s.detect()
 	go s.repairLoop()
+	go s.gcLoop()
 	return s, nil
 }
 
