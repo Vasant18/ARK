@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -286,4 +287,45 @@ func TestAHungNodeDoesNotHoldUpPlanning(t *testing.T) {
 	if !then.PlannedAt.After(first.PlannedAt) || then.Report.Unlisted != 1 {
 		t.Fatalf("planned at %v, then %v; %d unlisted", first.PlannedAt, then.PlannedAt, then.Report.Unlisted)
 	}
+}
+
+// A member added under another spelling of a node's address, with the
+// cluster token, would count that node's disk twice, and let repair drop
+// copies it thinks are surplus. The leader lists a member only if the node
+// there answers with the member's id; the alias stays unlisted, and the
+// copies stay.
+func TestAnAliasForANodeCountsForNothing(t *testing.T) {
+	c := newCluster(t, 3)
+	src := tree(t, rand.New(rand.NewPCG(4, 4)), 8<<20)
+	id := c.backup(src)
+	c.waitWhole(20 * time.Second)
+	n0 := c.nodes[0]
+	alias := strings.Replace(n0.ts.URL, "127.0.0.1", "localhost", 1)
+	must(t, c.meta.AddMember(c.ctx(), "alias", alias))
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go func() {
+		for ctx.Err() == nil {
+			hctx, cancel := context.WithTimeout(ctx, time.Second)
+			c.meta.Heartbeat(hctx, meta.Heartbeat{ID: "alias", Stats: n0.store().Stats()})
+			cancel()
+			time.Sleep(beat)
+		}
+	}()
+	c.waitHealth("alias", meta.Alive)
+	time.Sleep(time.Second)
+	st, err := c.meta.Repair(c.ctx())
+	must(t, err)
+	if st.Report.Unlisted != 1 || st.Healthy {
+		t.Fatalf("the alias was listed: %+v", st.Report)
+	}
+	if d := c.done(); d.Dropped != 0 {
+		t.Fatalf("%d copies dropped", d.Dropped)
+	}
+	for _, n := range c.nodes {
+		if got := n.store().Stats().Chunks; got != int64(st.Report.Chunks) {
+			t.Fatalf("%s holds %d of %d chunks", n.id, got, st.Report.Chunks)
+		}
+	}
+	must(t, c.restore(id, src))
 }

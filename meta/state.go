@@ -113,6 +113,11 @@ func (s *State) Apply(data []byte) error {
 			}
 			return nil
 		}
+		for _, other := range s.Members {
+			if sameAddress(other.URL, m.URL) {
+				return fmt.Errorf("%w: member %s is at that address already", ErrRefused, other.ID)
+			}
+		}
 		nm := &Member{ID: m.ID, URL: m.URL, Health: Alive, Since: c.At}
 		n := memberBytes(nm)
 		if len(s.Members) >= MaxMembers || s.bytes+n > maxStateBytes {
@@ -194,6 +199,25 @@ func validURL(s string) bool {
 	return err == nil && len(s) <= MaxURL && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
+// sameAddress says whether two member URLs name one address, spelled
+// apart only by case, a default port or a trailing slash. Other aliases, a
+// second name or address for one host, are caught by the nodes' own ids.
+func sameAddress(a, b string) bool {
+	return address(a) == address(b)
+}
+
+func address(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return s
+	}
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + host + ":" + port + strings.TrimRight(u.EscapedPath(), "/")
+}
+
 func validSet(name string) bool {
 	return name != "" && len(name) <= 128 && !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f })
 }
@@ -239,11 +263,13 @@ func Restore(data []byte) (*State, error) {
 	}
 	// A snapshot is held to what Apply would have let in.
 	backups := 0
+	addresses := map[string]bool{}
 	for id, m := range s.Members {
 		if m == nil || m.ID != id || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil || !validURL(m.URL) ||
-			(m.Health != Alive && m.Health != Suspect && m.Health != Dead) {
+			(m.Health != Alive && m.Health != Suspect && m.Health != Dead) || addresses[address(m.URL)] {
 			return nil, fmt.Errorf("meta: a snapshot with a bad member %q", id)
 		}
+		addresses[address(m.URL)] = true
 		s.bytes += memberBytes(m)
 	}
 	for set, bs := range s.Backups {

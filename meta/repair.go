@@ -205,7 +205,7 @@ func (s *Server) listInto(term uint64, m Member) {
 		case <-ctx.Done():
 		}
 	}()
-	l, err := s.list(ctx, m.URL)
+	l, err := s.list(ctx, m.ID, m.URL)
 	if err != nil && ctx.Err() == nil {
 		log.Printf("vaultmesh: repair: listing %s: %v", m.ID, err)
 	}
@@ -223,9 +223,10 @@ func (s *Server) listInto(term uint64, m Member) {
 	}
 }
 
-// list reads a node's whole inventory. It is exact if the store's gen was
-// the same before the first page and after the last.
-func (s *Server) list(ctx context.Context, url string) (*listing, error) {
+// list reads a node's whole inventory, once the node at url says it is id.
+// It is exact if the store's gen was the same before the first page and
+// after the last.
+func (s *Server) list(ctx context.Context, id, url string) (*listing, error) {
 	n := client.NewNode(url, s.cfg.Token)
 	l := &listing{chunks: map[chunk.Hash]struct{}{}}
 	after := ""
@@ -254,6 +255,11 @@ func (s *Server) list(ctx context.Context, url string) (*listing, error) {
 	st, err := n.Status(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// An address that reaches another node, under another spelling, must
+	// not count that node's chunks twice.
+	if st.ID != id {
+		return nil, fmt.Errorf("the node at its address says it is %q", printable(st.ID))
 	}
 	l.exact, l.at = st.Gen == l.gen, time.Now()
 	return l, nil

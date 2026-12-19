@@ -254,6 +254,13 @@ func TestARefusedCommandIsAConflict(t *testing.T) {
 	if err := cl.AddMember(ctx(t), "n1", "http://b"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("%v", err)
 	}
+	// One address under two names would count one disk twice.
+	for _, u := range []string{"http://a", "HTTP://A", "http://a:80", "http://a/"} {
+		if err := cl.AddMember(ctx(t), "n2", u); !errors.Is(err, ErrConflict) {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	must(t, cl.AddMember(ctx(t), "n2", "http://a:8080"))
 }
 
 // Without the token, nothing of the API answers.

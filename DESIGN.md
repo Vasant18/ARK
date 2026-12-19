@@ -131,7 +131,10 @@ loss of a minority and every node sees it in the same order.
   nodes are alive, listed afresh and hold the chunk; and the dropping node
   first reads the chunk from each of them and checks every copy, so a copy
   only claimed does not count. A drop names at least two holders at
-  distinct addresses, never the node itself. The node's HTTP API has no
+  distinct addresses, never the node itself, and each holder must answer
+  with the id it is named by, so an alias of an address never counts one
+  disk twice; the leader lists a member only on the same check. The
+  node's HTTP API has no
   delete: a drop reaches a node only in the answer to its own heartbeat,
   from the metadata it was configured with.
 - **Rot is repaired the same way.** A quarantined copy is a missing copy.
@@ -140,8 +143,10 @@ loss of a minority and every node sees it in the same order.
   can be had again from the nodes. A new leader rebuilds it in a few
   seconds; until a node is listed it gets no tasks and no drop counts on
   it.
-- **Known gaps:** a node lying about what it holds hides its losses (its
-  chunks have R−1 real copies); root on the metadata leader can direct
+- **Known gaps:** heartbeats prove only the cluster token, so a token
+  holder can beat for a node and take its tasks, delaying repairs but
+  dropping nothing (signed heartbeats would close it); a node lying about
+  what it holds hides its losses (its chunks have R−1 real copies); root on the metadata leader can direct
   drops by naming holders it controls (out of scope, like a Raft
   majority); full listings cap at a million chunks a node and are redone
   in full when a node changes (incremental listings are M6).
@@ -173,6 +178,8 @@ loss of a minority and every node sees it in the same order.
 | Root on one storage node | Destroy or alter its copies | Altered copies fail their hash; repair restores from the others |
 | A network partition | Split the cluster | Only the side with a Raft majority commits; the other side can still serve reads of chunks it holds |
 | A stolen cluster token | Speak Raft: forge votes, entries, a snapshot | Raft traffic is signed by each replica's own key; the token is not enough |
+| A stolen cluster token | Add a member at another spelling of a node's address, so repair counts one disk twice and drops the rest | One address under two ids is refused; the leader and every dropping node check the id each address answers with |
+| A stolen cluster token | Beat for a node: keep it alive, take its tasks | Not closed: repairs wait for tasks to be handed out again; drops still need real, checked copies. Signed heartbeats would close it |
 | Root on one Raft node | Speak as the other replicas | It signs only as itself; a forged batch does not verify |
 | Root on a majority of the Raft nodes | Rewrite the metadata | Out of scope, stated plainly |
 

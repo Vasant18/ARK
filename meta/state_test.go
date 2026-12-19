@@ -80,6 +80,7 @@ func TestBadCommandsAreRefusedAlike(t *testing.T) {
 		"unknown op":         cmd(t, Command{Op: "drop-everything"}),
 		"a member moved":     cmd(t, Command{Op: OpAddMember, Member: &Member{ID: "n1", URL: "http://elsewhere"}}),
 		"a bad id":           cmd(t, Command{Op: OpAddMember, Member: &Member{ID: "N 1", URL: "http://a"}}),
+		"a member's address": cmd(t, Command{Op: OpAddMember, Member: &Member{ID: "n2", URL: "HTTP://A:80/"}}),
 		"no such member":     cmd(t, Command{Op: OpSetHealth, Member: &Member{ID: "n9", Health: Dead}}),
 		"a made-up health":   cmd(t, Command{Op: OpSetHealth, Member: &Member{ID: "n1", Health: "fine"}}),
 		"a backup, no set":   cmd(t, Command{Op: OpBackup, Backup: &Backup{ID: chunk.Sum(nil)}}),
@@ -202,7 +203,7 @@ func TestAMemberIsCountedAtItsLargest(t *testing.T) {
 func TestHealthChangesKeepTheCountRestoreMakes(t *testing.T) {
 	s := NewState()
 	for i := range 50 {
-		must(t, s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: fmt.Sprintf("n%d", i), URL: "http://a"}})))
+		must(t, s.Apply(cmd(t, Command{Op: OpAddMember, At: t0, Member: &Member{ID: fmt.Sprintf("n%d", i), URL: fmt.Sprintf("http://a%d", i)}})))
 	}
 	for k := range 200 {
 		h := []Health{Suspect, Dead, Alive}[k%3]
@@ -231,5 +232,14 @@ func TestATimeOutOfRangeIsRefused(t *testing.T) {
 	}
 	if _, err := s.Snapshot(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A snapshot is held to Apply's rules: two members at one address are
+// refused.
+func TestASnapshotWithOneAddressTwiceIsRefused(t *testing.T) {
+	data := []byte(`{"members":{"n1":{"id":"n1","url":"http://a","health":"alive"},"n2":{"id":"n2","url":"http://A:80","health":"alive"}},"backups":{}}`)
+	if _, err := Restore(data); err == nil {
+		t.Fatal("restored")
 	}
 }

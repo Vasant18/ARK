@@ -44,6 +44,7 @@ func nodes(t *testing.T, n int) []*testNode {
 		tn.st = st
 		srv, err := node.NewServer(st, token)
 		must(t, err)
+		srv.ID = fmt.Sprintf("n%d", i)
 		h := srv.Handler()
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tn.hits.Add(1)
@@ -166,6 +167,37 @@ func TestADropWaitsForEveryHolder(t *testing.T) {
 				t.Fatal("not dropped once every holder had it")
 			}
 		})
+	}
+}
+
+// An address is not a node: a holder must answer with the id it is named
+// by. One reached under another spelling of this node's own address, or of
+// another holder's, does not count, so a node never drops its copy on its
+// own word.
+func TestADropChecksWhoAnswers(t *testing.T) {
+	ns := nodes(t, 3)
+	var h chunk.Hash
+	for _, n := range ns {
+		h = n.put(t, "data")
+	}
+	w := run(t, ns[0])
+	alias := func(n *testNode, id string) place.Member {
+		return place.Member{ID: id, URL: strings.Replace(n.URL, "127.0.0.1", "localhost", 1)}
+	}
+	for what, holders := range map[string][]place.Member{
+		"itself, spelled otherwise":     {alias(ns[0], "n9"), ns[1].Member},
+		"a holder, spelled otherwise":   {ns[1].Member, alias(ns[1], "n9")},
+		"a holder under another's name": {alias(ns[1], "n2"), ns[1].Member},
+		"two holders swapped":           {{ID: "n2", URL: ns[1].URL}, {ID: "n1", URL: ns[2].URL}},
+	} {
+		before := w.Counts().Failed
+		if took := w.Give([]Task{{Kind: Drop, Chunk: h, Nodes: holders}}); took != 1 {
+			t.Fatalf("%s: took %d", what, took)
+		}
+		settle(t, w, Counts{Failed: before + 1})
+		if !ns[0].st.Has(h) {
+			t.Fatalf("%s: dropped", what)
+		}
 	}
 }
 

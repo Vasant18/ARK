@@ -158,6 +158,7 @@ func (c *cluster) start(s *storage) {
 	must(c.t, err)
 	srv, err := node.NewServer(st, token)
 	must(c.t, err)
+	srv.ID = s.id
 	ctx, cancel := context.WithCancel(context.Background())
 	w := repair.NewWorker(s.id, st, token)
 	w.Timeout = 2 * time.Second

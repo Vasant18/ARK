@@ -154,6 +154,14 @@ vm repair     # healthy, or what is under-replicated, misplaced or surplus
   listed afresh, and hold the chunk; and the node dropping it first reads
   the chunk from every one of the R and checks each copy. A copy they
   only claim to hold does not count.
+- **An address is not a node.** Each node says its id in its status. The
+  leader lists a member only if the node at its address answers with the
+  member's id, and a dropping node checks every holder's id the same way,
+  refusing any that turns out to be itself. A member added, with the
+  cluster token, under another spelling of a node's address (`localhost`
+  for `127.0.0.1`, a second DNS name) therefore never counts that disk
+  twice; the metadata also refuses one address under two ids outright,
+  up to case, default ports and a trailing slash.
 - **No API deletes a chunk.** A drop is a task in a heartbeat's answer,
   from the metadata the node was configured with; the node's HTTP API
   still has no delete. A drop must name at least two holders at distinct
@@ -173,7 +181,8 @@ vm repair     # healthy, or what is under-replicated, misplaced or surplus
   - whole clusters in one process (`chaos/`): a dead node's chunks find
     new homes; every copy on one node rotted and repaired; two nodes
     joining take their share and the old copies go; a node that hangs
-    when listed does not hold up planning;
+    when listed does not hold up planning; a member added under another
+    spelling of a node's address stays unlisted and costs no copy;
   - **the chaos test:** five nodes, and while five backups upload, nodes
     are killed and started again (two down at most) and copies rot (at
     most one of any chunk). Then every backup restores byte for byte,
@@ -182,8 +191,8 @@ vm repair     # healthy, or what is under-replicated, misplaced or surplus
     10 rotted copies a seed;
   - `scripts/chaos.sh`: the same with five real processes and `kill -9`.
     WAYNE's source tree (438 chunks), two nodes killed and 20 chunks
-    damaged on a third's disk during an upload: healthy 25 s after both
-    are back, 1,314 files on disk, exactly three for each chunk.
+    damaged on a third's disk during an upload: healthy 25 to 38 s after
+    both are back, 1,314 files on disk, exactly three for each chunk.
 - **Checked against bugs planted on purpose.** Each of these fails a test:
 
   | Planted | Caught by |
@@ -203,12 +212,22 @@ vm repair     # healthy, or what is under-replicated, misplaced or surplus
   | Plan with dead nodes in placement | the cluster tests |
   | Plan tasks, hand none out | the cluster tests |
   | Wait for every listing before planning | the hung-node test |
+  | Drop without asking each holder who it is | worker tests |
+  | List a member whoever answers at its address | the alias test |
+  | Take a member at another's address | metadata tests |
+  | Restore a snapshot with one address twice | metadata tests |
 - **Known limits:**
   - a node that lies about what it holds hides its losses from repair:
     its chunks then have R−1 real copies. Proving storage is out of scope;
   - root on the metadata leader can name holders it controls and have
     the nodes drop their copies; like a majority of the Raft nodes, it is
     out of scope;
+  - heartbeats prove only the cluster token, as in M3: whoever holds it
+    can beat for a node, keeping a dead one alive or taking its tasks, so
+    its repairs wait until they are handed out again 30 s later. It
+    cannot make a copy go: every drop still reads and checks real copies
+    from nodes that say who they are. Signed heartbeats, a key per node as
+    the Raft replicas have, would close it;
   - a listing is the node's whole inventory, up to a million chunks, held
     in the leader's memory; a busy node is listed again in full. Listing
     only what changed is M6 work;

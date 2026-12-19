@@ -159,6 +159,14 @@ func (w *Worker) fetch(ctx context.Context, u string, h chunk.Hash) ([]byte, err
 	return w.node(u).Get(ctx, h)
 }
 
+// identify asks the node at u its id.
+func (w *Worker) identify(ctx context.Context, u string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, w.Timeout)
+	defer cancel()
+	st, err := w.node(u).Status(ctx)
+	return st.ID, err
+}
+
 func (w *Worker) do(ctx context.Context, t Task) error {
 	switch t.Kind {
 	case Copy:
@@ -194,10 +202,22 @@ func (w *Worker) copy(ctx context.Context, t Task) error {
 	return fmt.Errorf("no node named served a good copy: %s", strings.Join(errs, "; "))
 }
 
-// drop removes the copy here once every node named has served a copy that
-// checks: a copy they only claim to hold does not count.
+// drop removes the copy here once every node named has said it is the node
+// it was named as, and served a copy that checks. A copy only claimed does
+// not count, nor one served under another node's name: an address that is
+// another spelling of this node's, or of another holder's, answers with
+// the id of the node really there.
 func (w *Worker) drop(ctx context.Context, t Task) error {
 	for _, m := range t.Nodes {
+		id, err := w.identify(ctx, m.URL)
+		switch {
+		case err != nil:
+			return fmt.Errorf("kept: %s did not say who it is: %w", m.ID, err)
+		case id == w.self:
+			return fmt.Errorf("kept: %s's address reaches this node", m.ID)
+		case id != m.ID:
+			return fmt.Errorf("kept: %s's address reaches %q", m.ID, id)
+		}
 		if _, err := w.fetch(ctx, m.URL, t.Chunk); err != nil {
 			return fmt.Errorf("kept: %s did not serve a good copy: %w", m.ID, err)
 		}

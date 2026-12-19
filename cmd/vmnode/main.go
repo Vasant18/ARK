@@ -142,6 +142,7 @@ func run(o opts) error {
 	if err != nil {
 		return err
 	}
+	srv.ID = o.id
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.Scrub(ctx, o.every, o.rate)

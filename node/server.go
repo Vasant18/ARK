@@ -27,6 +27,10 @@ const MinToken = 16
 //
 // Every call needs the cluster token. No call deletes a chunk.
 type Server struct {
+	// ID is the node's id among the storage nodes, if it has one. Its
+	// status says it, so whoever reaches the node by an address can tell
+	// which node answers there.
+	ID    string
 	st    *Store
 	token []byte
 	// reads holds a slot for each chunk being read into memory.
@@ -200,6 +204,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 
 // Status is what GET /v1/status says.
 type Status struct {
+	ID string `json:"id,omitempty"`
 	Stats
 	LastScrub Scrubbed `json:"last_scrub"`
 }
@@ -208,7 +213,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	last := s.lastScrub
 	s.mu.Unlock()
-	reply(w, http.StatusOK, Status{Stats: s.st.Stats(), LastScrub: last})
+	reply(w, http.StatusOK, Status{ID: s.ID, Stats: s.st.Stats(), LastScrub: last})
 }
 
 // failed logs an error the client cannot act on and says only that it
