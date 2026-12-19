@@ -106,3 +106,24 @@ func TestATokenMustBeLongEnough(t *testing.T) {
 		t.Fatal("took a short token")
 	}
 }
+
+// An inventory page says the gen it was listed at, and no call deletes a
+// chunk.
+func TestTheAPIListsWithAGenAndDeletesNothing(t *testing.T) {
+	ts, st := serve(t)
+	h := put(t, st, "kept")
+	code, body := do(t, ts, token, http.MethodGet, "/v1/chunks", nil)
+	var inv Inventory
+	must(t, json.Unmarshal(body, &inv))
+	if code != http.StatusOK || inv.Gen != st.Gen() || len(inv.Chunks) != 1 {
+		t.Fatalf("%d %+v", code, inv)
+	}
+	for _, method := range []string{http.MethodDelete, http.MethodPost, http.MethodPatch} {
+		if code, _ := do(t, ts, token, method, "/v1/chunks/"+h.String(), nil); code != http.StatusMethodNotAllowed {
+			t.Errorf("%s: %d", method, code)
+		}
+	}
+	if !st.Has(h) {
+		t.Fatal("the chunk is gone")
+	}
+}

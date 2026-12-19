@@ -23,9 +23,9 @@ const MinToken = 16
 //	GET  /v1/chunks/{hash}   a checked copy, or 404
 //	HEAD /v1/chunks/{hash}   200 if held, 404 if not
 //	GET  /v1/chunks          the inventory, in order: ?after=&limit=
-//	GET  /v1/status          counts, and the last scrub
+//	GET  /v1/status          counts, the store's gen, and the last scrub
 //
-// Every call needs the cluster token.
+// Every call needs the cluster token. No call deletes a chunk.
 type Server struct {
 	st    *Store
 	token []byte
@@ -157,6 +157,8 @@ func (s *Server) head(w http.ResponseWriter, r *http.Request) {
 
 // Inventory is one page of a node's chunks.
 type Inventory struct {
+	// Gen is the store's gen before this page was listed.
+	Gen    Gen          `json:"gen"`
 	Chunks []chunk.Hash `json:"chunks"`
 	// Next is where the next page starts; empty on the last.
 	Next string `json:"next,omitempty"`
@@ -180,12 +182,13 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	gen := s.st.Gen()
 	hs, err := s.st.List(after, limit)
 	if err != nil {
 		failed(w, "listing", err)
 		return
 	}
-	inv := Inventory{Chunks: hs}
+	inv := Inventory{Gen: gen, Chunks: hs}
 	if hs == nil {
 		inv.Chunks = []chunk.Hash{}
 	}

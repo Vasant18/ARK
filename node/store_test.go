@@ -224,3 +224,44 @@ func TestScrubPacingHoldsForBigStores(t *testing.T) {
 		}
 	}
 }
+
+// The gen changes with every chunk that comes or goes, and only then; a
+// store opened again gets a new epoch, so no listing from before matches.
+func TestTheGenFollowsEveryChange(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	g := s.Gen()
+	step := func(what string, changed bool) {
+		t.Helper()
+		now := s.Gen()
+		if (now != g) != changed {
+			t.Fatalf("%s: gen %v → %v", what, g, now)
+		}
+		g = now
+	}
+	h := put(t, s, "one")
+	step("a new chunk", true)
+	put(t, s, "one")
+	step("the same chunk again", false)
+	s.Get(h)
+	s.List("", 10)
+	step("reads", false)
+	damage(t, s, h)
+	s.Get(h)
+	step("a quarantine", true)
+	h = put(t, s, "one")
+	step("a fresh copy", true)
+	must(t, s.Drop(h))
+	step("a drop", true)
+	if err := s.Drop(h); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("dropping it twice: %v", err)
+	}
+	step("a drop of nothing", false)
+	if st := s.Stats(); st.Chunks != 0 || st.Bytes != 0 || st.Gen != g {
+		t.Fatalf("%+v", st)
+	}
+	put(t, s, "two")
+	if again := open(t, dir).Gen(); again.Epoch == g.Epoch {
+		t.Fatal("a store opened again kept its epoch")
+	}
+}

@@ -4,7 +4,9 @@ package node
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -35,10 +37,23 @@ var (
 //	tmp/             writes in progress; emptied on open
 //	quarantine/      copies that failed their hash, kept for a look
 type Store struct {
-	dir string
+	dir   string
+	epoch uint64
 
 	chunks, bytes, quarantined atomic.Int64
+	changes                    atomic.Uint64
 }
+
+// Gen names what a store holds: it changes whenever a chunk arrives, is
+// quarantined or is dropped, and its epoch whenever the store is opened. An
+// inventory listed between two equal gens is exact.
+type Gen struct {
+	Epoch uint64 `json:"epoch"`
+	N     uint64 `json:"n"`
+}
+
+// Gen is the store's gen now.
+func (s *Store) Gen() Gen { return Gen{s.epoch, s.changes.Load()} }
 
 // Open opens or creates a store, and drops what interrupted writes left.
 func Open(dir string) (*Store, error) {
@@ -47,7 +62,9 @@ func Open(dir string) (*Store, error) {
 			return nil, err
 		}
 	}
-	s := &Store{dir: dir}
+	var e [8]byte
+	rand.Read(e[:])
+	s := &Store{dir: dir, epoch: binary.LittleEndian.Uint64(e[:])}
 	tmp, err := os.ReadDir(s.path("tmp"))
 	if err != nil {
 		return nil, err
@@ -139,6 +156,7 @@ func (s *Store) Put(h chunk.Hash, r io.Reader) (bool, error) {
 	}
 	s.chunks.Add(1)
 	s.bytes.Add(n)
+	s.changes.Add(1)
 	return true, nil
 }
 
@@ -183,7 +201,33 @@ func (s *Store) quarantine(h chunk.Hash, why string) {
 	s.chunks.Add(-1)
 	s.bytes.Add(-info.Size())
 	s.quarantined.Add(1)
+	s.changes.Add(1)
 	log.Printf("vaultmesh: quarantined chunk %s: %s", h, why)
+}
+
+// Drop removes the node's copy of h. Nothing on the HTTP API calls it: only
+// repair does, once other nodes hold checked copies.
+func (s *Store) Drop(h chunk.Hash) error {
+	p := s.chunkPath(h)
+	info, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); errors.Is(err, fs.ErrNotExist) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(p)); err != nil {
+		return err
+	}
+	s.chunks.Add(-1)
+	s.bytes.Add(-info.Size())
+	s.changes.Add(1)
+	return nil
 }
 
 // List returns up to limit chunks after the one named after, in order.
@@ -234,11 +278,12 @@ type Stats struct {
 	Chunks      int64 `json:"chunks"`
 	Bytes       int64 `json:"bytes"`
 	Quarantined int64 `json:"quarantined"`
+	Gen         Gen   `json:"gen"`
 }
 
 // Stats counts the store's chunks, their bytes, and the copies quarantined.
 func (s *Store) Stats() Stats {
-	return Stats{Chunks: s.chunks.Load(), Bytes: s.bytes.Load(), Quarantined: s.quarantined.Load()}
+	return Stats{Chunks: s.chunks.Load(), Bytes: s.bytes.Load(), Quarantined: s.quarantined.Load(), Gen: s.Gen()}
 }
 
 // Scrub rehashes every chunk, at no more than rate bytes a second (0 for
