@@ -151,12 +151,14 @@ func (s *Store) Put(h chunk.Hash, r io.Reader) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := syncDir(filepath.Dir(dest)); err != nil {
-		return false, err
-	}
+	// Counted once linked, whether or not the sync goes through: a listing
+	// must never look exact across a change on disk.
 	s.chunks.Add(1)
 	s.bytes.Add(n)
 	s.changes.Add(1)
+	if err := syncDir(filepath.Dir(dest)); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -221,13 +223,10 @@ func (s *Store) Drop(h chunk.Hash) error {
 	} else if err != nil {
 		return err
 	}
-	if err := syncDir(filepath.Dir(p)); err != nil {
-		return err
-	}
 	s.chunks.Add(-1)
 	s.bytes.Add(-info.Size())
 	s.changes.Add(1)
-	return nil
+	return syncDir(filepath.Dir(p))
 }
 
 // List returns up to limit chunks after the one named after, in order.
