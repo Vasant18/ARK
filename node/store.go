@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,9 @@ var (
 type Store struct {
 	dir   string
 	epoch uint64
+	// locks serialize a put and a delete of one chunk, so a delete never
+	// takes a copy a put has just counted as stored.
+	locks [256]sync.Mutex
 
 	chunks, bytes, quarantined atomic.Int64
 	changes                    atomic.Uint64
@@ -135,18 +139,26 @@ func (s *Store) Put(h chunk.Hash, r io.Reader) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return false, err
 	}
+	mu := &s.locks[h[0]]
+	mu.Lock()
+	defer mu.Unlock()
 	// A link never replaces a file, so a chunk is only ever written once.
+	// A copy's time is when it was last put, by link or by a put that
+	// found it: a delete for collection takes only copies older than it.
 	for range 3 {
 		err = os.Link(tmp, dest)
 		if !errors.Is(err, fs.ErrExist) {
 			break
 		}
 		if _, gerr := s.Get(h); gerr == nil {
-			return false, nil
+			return false, touch(dest)
 		} else if !errors.Is(gerr, ErrNotFound) {
 			return false, gerr
 		}
 		// The copy here was bad and is now in quarantine: take this one.
+	}
+	if err == nil {
+		err = touch(dest)
 	}
 	if err != nil {
 		return false, err
@@ -220,6 +232,9 @@ var ErrNewer = errors.New("the copy is newer than the delete")
 func (s *Store) DropOlder(h chunk.Hash, before time.Time) error { return s.drop(h, before) }
 
 func (s *Store) drop(h chunk.Hash, before time.Time) error {
+	mu := &s.locks[h[0]]
+	mu.Lock()
+	defer mu.Unlock()
 	p := s.chunkPath(h)
 	info, err := os.Lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -333,6 +348,12 @@ func (s *Store) Scrub(ctx context.Context, rate int64) ([]chunk.Hash, error) {
 // In floating point: done times a second in nanoseconds overflows past 9 GB.
 func pace(done, rate int64) time.Duration {
 	return time.Duration(float64(done) / float64(rate) * float64(time.Second))
+}
+
+// touch sets a copy's time to now.
+func touch(p string) error {
+	now := time.Now()
+	return os.Chtimes(p, now, now)
 }
 
 func syncDir(dir string) error {

@@ -184,11 +184,14 @@ loss of a minority and every node sees it in the same order.
     or has finished since (its `Done` count is past the session's
     `Began`): the upload may have counted on a chunk the sweep took. The
     client uploads again, in a new session;
-  - a node drops a delete that waited past Expire (20 s), shorter than
-    TaskTimeout (30 s) less a heartbeat's answer time, so no delete lands
-    after its sweep finished;
-  - a delete takes a copy only if it was written before the delete
-    arrived, by the node's own clock, so a chunk written again for a new
+  - a node drops a delete once 20 s, and two thirds of TaskTimeout as
+    the task says, have passed since it sent the heartbeat the delete
+    came in the answer to: that is before the leader gave it, so no
+    delete lands after the leader's TaskTimeout wait, whatever the answer
+    took. Monotonic and wall time are both checked;
+  - a delete takes a copy only if it was put before the delete came, by
+    the node's own clock: a put links or renews the copy's time, under a
+    per-chunk lock it shares with deletes, so a chunk put again for a new
     upload stays even if a delete is late;
   - a used session stays until it expires, so a commit resent late cannot
     bring back a backup forgotten, and swept, since.

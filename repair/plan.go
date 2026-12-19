@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/Vasant18/vaultmesh/chunk"
 	"github.com/Vasant18/vaultmesh/place"
@@ -34,6 +35,10 @@ type Task struct {
 	Chunk chunk.Hash     `json:"chunk"`
 	Nodes []place.Member `json:"nodes,omitempty"`
 	Round uint64         `json:"round,omitempty"`
+	// Within is how long a collect may wait before the node drops it,
+	// from the heartbeat whose answer carried it: less than the leader
+	// waits before it finishes the sweep.
+	Within time.Duration `json:"within,omitempty"`
 }
 
 // Member is the planner's view of one node in placement: every node not

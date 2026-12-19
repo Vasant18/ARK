@@ -265,3 +265,30 @@ func TestTheGenFollowsEveryChange(t *testing.T) {
 		t.Fatal("a store opened again kept its epoch")
 	}
 }
+
+// A copy's time is when it was last put: a put that finds it, or links
+// it, counts as writing it now, so a delete older than the put keeps it.
+func TestAPutRenewsTheCopyForCollection(t *testing.T) {
+	s := open(t, t.TempDir())
+	h := put(t, s, "kept")
+	asked := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	put(t, s, "kept") // found, and renewed
+	if err := s.DropOlder(h, asked); !errors.Is(err, ErrNewer) {
+		t.Fatalf("a copy put again after the delete was asked: %v", err)
+	}
+	if err := s.DropOlder(h, time.Now().Add(time.Second)); err != nil || s.Has(h) {
+		t.Fatalf("a copy older than the delete: %v", err)
+	}
+	// Written before the delete came, linked after: it counts from the
+	// link.
+	f := chunk.Sum([]byte("fresh"))
+	asked = time.Now()
+	time.Sleep(20 * time.Millisecond)
+	if _, err := s.Put(f, bytes.NewReader([]byte("fresh"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropOlder(f, asked); !errors.Is(err, ErrNewer) {
+		t.Fatalf("a copy linked after the delete was asked: %v", err)
+	}
+}

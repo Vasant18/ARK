@@ -21,6 +21,7 @@ func (c *Client) Beat(ctx context.Context, id string, st *node.Store, w *repair.
 		case <-time.After(every):
 		}
 		hctx, cancel := context.WithTimeout(ctx, max(2*every, time.Second))
+		sent := time.Now()
 		tasks, err := c.Heartbeat(hctx, Heartbeat{ID: id, Stats: st.Stats(), Repair: w.Counts()})
 		cancel()
 		switch {
@@ -32,7 +33,7 @@ func (c *Client) Beat(ctx context.Context, id string, st *node.Store, w *repair.
 			failing = false
 		}
 		if err == nil {
-			w.Give(tasks)
+			w.GiveAt(tasks, sent)
 		}
 	}
 }

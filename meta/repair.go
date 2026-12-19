@@ -94,6 +94,9 @@ func (r *repairer) heard(term uint64, hb Heartbeat) {
 // those given lately: its repairs, then deletes for the chunks of the
 // sweep under way that its listing holds.
 func (r *repairer) take(term uint64, id string, n int, now time.Time, timeout time.Duration) []repair.Task {
+	// A node drops a delete past two thirds of the leader's wait, counted
+	// from before it was given.
+	within := timeout * 2 / 3
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reset(term)
@@ -120,7 +123,7 @@ func (r *repairer) take(term uint64, id string, n int, now time.Time, timeout ti
 	}
 	if l := r.lists[id]; l != nil {
 		for h, round := range r.pending {
-			if _, held := l.chunks[h]; held && !give(repair.Task{Kind: repair.Collect, Chunk: h, Round: round}) {
+			if _, held := l.chunks[h]; held && !give(repair.Task{Kind: repair.Collect, Chunk: h, Round: round, Within: within}) {
 				break
 			}
 		}

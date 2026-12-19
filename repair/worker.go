@@ -35,9 +35,10 @@ type Worker struct {
 	Timeout time.Duration
 	// Holders is the fewest nodes, at distinct addresses, a drop must name.
 	Holders int
-	// Expire is how long a delete for collection may wait in the queue;
+	// Expire is the longest a delete for collection may wait, from the
+	// heartbeat whose answer carried it, if its task's Within is longer:
 	// past it, it is dropped, so none lands after the leader has finished
-	// its sweep. It must be no longer than the leader's TaskTimeout.
+	// its sweep.
 	Expire time.Duration
 
 	mu    sync.Mutex
@@ -72,9 +73,15 @@ func (w *Worker) Counts() Counts {
 	return Counts{Copied: w.copied.Load(), Dropped: w.dropped.Load(), Collected: w.collected.Load(), Failed: w.failed.Load()}
 }
 
-// Give queues tasks and says how many it took: a task for a chunk already
-// queued, or past a full queue, is left for the leader to give again.
-func (w *Worker) Give(ts []Task) int {
+// Give queues tasks, as if they came now; see GiveAt.
+func (w *Worker) Give(ts []Task) int { return w.GiveAt(ts, time.Now()) }
+
+// GiveAt queues tasks that came in the answer to a heartbeat sent at sent,
+// and says how many it took: a task for a chunk already queued, or past a
+// full queue, is left for the leader to give again. Time for a collect is
+// counted from sent, which is before the leader gave it, however long the
+// answer took.
+func (w *Worker) GiveAt(ts []Task, sent time.Time) int {
 	took := 0
 	for _, t := range ts {
 		if err := w.check(t); err != nil {
@@ -88,7 +95,7 @@ func (w *Worker) Give(ts []Task) int {
 			continue
 		}
 		select {
-		case w.q <- queued{t, time.Now()}:
+		case w.q <- queued{t, sent}:
 			w.busy[t.Chunk] = true
 			took++
 		default:
@@ -125,8 +132,8 @@ func (w *Worker) Run(ctx context.Context, n int) {
 
 func (w *Worker) check(t Task) error {
 	if t.Kind == Collect {
-		if t.Chunk.IsZero() || t.Round == 0 || len(t.Nodes) != 0 {
-			return fmt.Errorf("collect %s: a chunk and a round, no nodes", t.Chunk)
+		if t.Chunk.IsZero() || t.Round == 0 || len(t.Nodes) != 0 || t.Within <= 0 {
+			return fmt.Errorf("collect %s: a chunk, a round and a time to act within, no nodes", t.Chunk)
 		}
 		return nil
 	}
@@ -184,16 +191,21 @@ func (w *Worker) do(ctx context.Context, t Task, at time.Time) error {
 		return w.copy(ctx, t)
 	case Drop:
 		return w.drop(ctx, t)
-	default:
+	case Collect:
 		return w.collect(t, at)
 	}
+	return fmt.Errorf("kind %q", t.Kind)
 }
 
 // collect deletes a swept chunk's copy here, unless the task waited past
 // Expire or the copy was written after the task came: such a copy was put
 // back for a backup that needs it.
 func (w *Worker) collect(t Task, at time.Time) error {
-	if time.Since(at) > w.Expire {
+	// By the monotonic clock and by the wall clock both: a machine that
+	// slept may stop the first, and one whose time was set back the
+	// second.
+	limit := min(w.Expire, t.Within)
+	if time.Since(at) > limit || time.Now().Round(0).Sub(at.Round(0)) > limit {
 		return nil
 	}
 	switch err := w.st.DropOlder(t.Chunk, at); {

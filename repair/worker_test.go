@@ -282,7 +282,7 @@ func TestACollectTakesOnlyWhatWasThereWhenItCame(t *testing.T) {
 	old := ns[0].put(t, "doomed")
 	fresh := chunk.Sum([]byte("written again"))
 	w := NewWorker(ns[0].ID, ns[0].st, token) // not running yet: tasks wait
-	if took := w.Give([]Task{{Kind: Collect, Chunk: old, Round: 1}, {Kind: Collect, Chunk: fresh, Round: 1}}); took != 2 {
+	if took := w.Give([]Task{{Kind: Collect, Chunk: old, Round: 1, Within: time.Minute}, {Kind: Collect, Chunk: fresh, Round: 1, Within: time.Minute}}); took != 2 {
 		t.Fatalf("took %d", took)
 	}
 	time.Sleep(20 * time.Millisecond)
@@ -303,7 +303,7 @@ func TestACollectTakesOnlyWhatWasThereWhenItCame(t *testing.T) {
 	stale := ns[0].put(t, "waited too long")
 	late := NewWorker(ns[0].ID, ns[0].st, token)
 	late.Expire = 100 * time.Millisecond
-	late.Give([]Task{{Kind: Collect, Chunk: stale, Round: 2}})
+	late.Give([]Task{{Kind: Collect, Chunk: stale, Round: 2, Within: time.Minute}})
 	time.Sleep(200 * time.Millisecond)
 	run(late)
 	time.Sleep(100 * time.Millisecond)
@@ -312,5 +312,23 @@ func TestACollectTakesOnlyWhatWasThereWhenItCame(t *testing.T) {
 	}
 	if took := late.Give([]Task{{Kind: Collect, Chunk: stale, Nodes: []place.Member{ns[0].Member}, Round: 1}, {Kind: Collect, Chunk: stale}}); took != 0 {
 		t.Fatal("a malformed collect was taken")
+	}
+}
+
+// A collect is timed from the heartbeat whose answer carried it, and by
+// the shorter of the node's Expire and the leader's Within.
+func TestACollectExpiresFromItsHeartbeat(t *testing.T) {
+	ns := nodes(t, 1)
+	a := ns[0].put(t, "sent long ago")
+	b := ns[0].put(t, "within too short")
+	w := NewWorker(ns[0].ID, ns[0].st, token)
+	w.GiveAt([]Task{{Kind: Collect, Chunk: a, Round: 1, Within: time.Minute}}, time.Now().Add(-time.Minute))
+	w.Give([]Task{{Kind: Collect, Chunk: b, Round: 1, Within: time.Nanosecond}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go w.Run(ctx, 1)
+	time.Sleep(100 * time.Millisecond)
+	if !ns[0].st.Has(a) || !ns[0].st.Has(b) || w.Counts().Collected != 0 {
+		t.Fatal("an expired collect was carried out")
 	}
 }

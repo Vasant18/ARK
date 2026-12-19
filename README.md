@@ -177,10 +177,15 @@ vm gc                          # how far collection has got
     finished since. The client uploads again in a new session, sending
     only what the sweep took. `vm put` does this by itself, and waits
     while a sweep is pending;
-  - a node's deletes expire 20 s after they arrive, inside the leader's
-    30 s wait, so none lands after the sweep has finished;
-  - a delete takes only a copy written before it arrived, so a chunk
-    written again since, by an upload that needs it, stays;
+  - a node's deletes expire 20 s after the heartbeat whose answer
+    carried them was sent, which is before the leader gave them, so
+    however long the answer took none lands after the leader's 30 s wait,
+    when it finishes the sweep. The expiry is checked by the monotonic
+    clock and the wall clock both, for a machine that slept;
+  - a delete takes only a copy put before the delete came: a put that
+    links a copy, or finds one, counts as writing it then, and a put and
+    a delete of one chunk never interleave. A chunk put again since, by an
+    upload that needs it, stays;
   - a used session is kept until it expires, so a commit sent again late
     cannot bring back a backup forgotten, and swept, since.
 - **Tested:**
@@ -230,6 +235,9 @@ vm gc                          # how far collection has got
   | Retention keeping no newest backups | retention tests |
   | Delete a copy written after the delete came | worker tests |
   | Never let a delete expire | worker tests |
+  | Time a delete from when it was queued, not from its heartbeat | worker tests |
+  | Ignore the leader's limit on a delete | worker tests |
+  | Leave a copy put again with its old time | store tests |
   | Leave a backup's manifest out of what it uses | the cluster tests |
   | Hand out no deletes | the cluster tests |
   | Plan repairs for chunks being swept | planner tests |
