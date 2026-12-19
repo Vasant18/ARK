@@ -109,15 +109,42 @@ loss of a minority and every node sees it in the same order.
   silent for 5 s is suspect (still placed, not written to); after 30 s it
   is dead and leaves placement. When each node was last heard is the
   leader's alone, never logged; only changes of health are. A new leader
-  starts every node's window afresh. Inventories ride on heartbeats in M4,
-  when repair needs them.
-- **Repair is anti-entropy.** The leader compares what each node should hold
-  with what it reports. A missing copy is fetched by the node that should
-  have it, from one that does, and checked on arrival. Under-replicated
-  chunks go first, fewest copies first.
-- **Make before break.** When a node joins and placement moves chunks onto
-  it, the old copies are dropped only after the new ones are checked.
+  starts every node's window afresh.
+- **Inventories are pulled, not pushed** (M4). A heartbeat carries only
+  the store's gen, which changes with every chunk that arrives, is
+  quarantined or is dropped, and whose epoch changes when the store
+  opens. When the gen moves, the leader lists the node's chunks, at most
+  once every 5 s. A listing is exact if the gen was the same before its
+  first page and after its last; it is fresh while the node's heartbeats
+  still report that gen. Listings run on their own, a few at a time, so a
+  slow node holds up only its own.
+- **Repair is anti-entropy.** Every 2 s the leader compares where each
+  chunk should be (rendezvous hashing over the nodes not dead) with the
+  listings, and plans tasks for each node. The answer to a heartbeat
+  carries up to 32; a task handed out is not handed out again for 30 s.
+  - *Copy:* the placed node that lacks a chunk fetches it from up to
+    three holders, alive ones first, and checks it on arrival. Fewest
+    copies first. Suspect and unlisted nodes get no copies. The leader
+    moves no data, so repair bandwidth spreads over the nodes.
+  - *Drop:* a copy outside the chunk's R nodes is surplus.
+- **Make before break.** A surplus copy is dropped only when all R placed
+  nodes are alive, listed afresh and hold the chunk; and the dropping node
+  first reads the chunk from each of them and checks every copy, so a copy
+  only claimed does not count. A drop names at least two holders at
+  distinct addresses, never the node itself. The node's HTTP API has no
+  delete: a drop reaches a node only in the answer to its own heartbeat,
+  from the metadata it was configured with.
 - **Rot is repaired the same way.** A quarantined copy is a missing copy.
+- **Why the plan is not in Raft:** it is derived from what the nodes hold,
+  which changes far faster than anything worth logging, and every input
+  can be had again from the nodes. A new leader rebuilds it in a few
+  seconds; until a node is listed it gets no tasks and no drop counts on
+  it.
+- **Known gaps:** a node lying about what it holds hides its losses (its
+  chunks have R−1 real copies); root on the metadata leader can direct
+  drops by naming holders it controls (out of scope, like a Raft
+  majority); full listings cap at a million chunks a node and are redone
+  in full when a node changes (incremental listings are M6).
 
 ### Immutability, retention and GC (`meta/`)
 

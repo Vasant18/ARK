@@ -17,7 +17,7 @@ architecture, the threat model and the plan.
 | M1 | Placement and replication across a static cluster | done |
 | M2 | Raft, with a simulation tester | done |
 | M3 | Metadata on Raft; failure detection | done |
-| M4 | Repair, rebalance, chaos test | |
+| M4 | Repair, rebalance, chaos test | done |
 | M5 | Locks, retention, GC | |
 | M6 | Hardening and numbers | |
 | M7 | Ops assistant; a Rewind backend | |
@@ -62,8 +62,8 @@ export VAULTMESH_NODES=a=http://127.0.0.1:7601,b=http://127.0.0.1:7602,c=http://
   a stalled backup.
 - **Dedup counts copies.** A chunk is skipped only if W of its R nodes hold
   it. With fewer, it is sent again, which puts the missing copies back;
-  storing a chunk a node has costs nothing. Repairing copies without a
-  backup running comes in M4.
+  storing a chunk a node has costs nothing. Repair, below, puts them back
+  with no backup running.
 
 ## Metadata (`meta/`)
 
@@ -126,6 +126,93 @@ vm members                                 # health, silence, what each last rep
   - a node going silent: suspect, then dead, then alive again; a failover
     that kills no live node;
   - `scripts/meta.sh`: five real processes, killed with `kill -9`.
+
+## Repair (`repair/`)
+
+The metadata leader keeps every chunk on its R nodes: after a node dies,
+after rot, and after a node joins.
+
+```
+vm repair     # healthy, or what is under-replicated, misplaced or surplus
+```
+
+- **The leader plans; the nodes act.** A heartbeat carries the store's
+  gen, which changes whenever a chunk arrives, is quarantined or is
+  dropped. When it changes, the leader lists that node's chunks, at most
+  once every 5 s, and a listing is exact only if the gen was the same
+  before the first page and after the last. Every 2 s it plans from the
+  listings; the answer to each heartbeat carries up to 32 of that node's
+  tasks. None of it goes through Raft: it is rebuilt from the nodes, and
+  a new leader starts afresh.
+- **A missing copy is fetched by the node that should have it,** from up
+  to three holders, alive ones first, and checked against its name on
+  arrival. The leader moves no data. Chunks with the fewest copies go
+  first. A node that is suspect or not listed yet gets no copies.
+- **Make before break.** A copy outside a chunk's R nodes is surplus: a
+  write that fell through, or a node that took a dead one's share and
+  then saw it come back. It is dropped only when all R nodes are alive,
+  listed afresh, and hold the chunk; and the node dropping it first reads
+  the chunk from every one of the R and checks each copy. A copy they
+  only claim to hold does not count.
+- **No API deletes a chunk.** A drop is a task in a heartbeat's answer,
+  from the metadata the node was configured with; the node's HTTP API
+  still has no delete. A drop must name at least two holders at distinct
+  addresses, none of them the node itself.
+- **Rot is a missing copy.** The scrubber, or any read, quarantines a bad
+  copy; the gen changes, and repair fetches a good one.
+- **Healthy** means every node in placement is listed afresh and every
+  chunk is on exactly its R nodes.
+- **Tested:**
+  - the planner over random clusters (copies missing, surplus, nodes
+    suspect, listings stale or unknown, tasks lost): no chunk ever loses a
+    copy below what it had or R, no copy on one of a chunk's R nodes is
+    ever dropped, and once every node is up and listed the cluster is
+    whole in two rounds. 500 seeds by default, 5,000 pass;
+  - the worker against real nodes: a damaged source, no good source, a
+    drop with a holder missing or damaged, tasks it must refuse;
+  - whole clusters in one process (`chaos/`): a dead node's chunks find
+    new homes; every copy on one node rotted and repaired; two nodes
+    joining take their share and the old copies go; a node that hangs
+    when listed does not hold up planning;
+  - **the chaos test:** five nodes, and while five backups upload, nodes
+    are killed and started again (two down at most) and copies rot (at
+    most one of any chunk). Then every backup restores byte for byte,
+    and every chunk is on exactly its three nodes, each copy good. Two
+    seeds by default; 20 pass, in three runs, with 2 to 9 kills and 1 to
+    10 rotted copies a seed;
+  - `scripts/chaos.sh`: the same with five real processes and `kill -9`.
+    WAYNE's source tree (438 chunks), two nodes killed and 20 chunks
+    damaged on a third's disk during an upload: healthy 25 s after both
+    are back, 1,314 files on disk, exactly three for each chunk.
+- **Checked against bugs planted on purpose.** Each of these fails a test:
+
+  | Planted | Caught by |
+  |---|---|
+  | Drop before the chunk is whole on its R nodes | planner tests, the random clusters |
+  | Drop a copy on one of the chunk's R nodes | the random clusters |
+  | Copy to a suspect node | planner tests |
+  | Copy in any order, not fewest first | planner tests |
+  | Count a stale listing as whole | planner tests |
+  | Call a cluster healthy on a stale listing | planner tests |
+  | Drop without reading the holders' copies | worker tests |
+  | Drop on the holders' word (HEAD), not their copies | worker tests |
+  | Count the dropping node as a holder | worker tests |
+  | Drop with one holder named | worker tests |
+  | A drop that leaves the gen unchanged | store tests |
+  | Take every listing as exact | the cluster tests |
+  | Plan with dead nodes in placement | the cluster tests |
+  | Plan tasks, hand none out | the cluster tests |
+  | Wait for every listing before planning | the hung-node test |
+- **Known limits:**
+  - a node that lies about what it holds hides its losses from repair:
+    its chunks then have R−1 real copies. Proving storage is out of scope;
+  - root on the metadata leader can name holders it controls and have
+    the nodes drop their copies; like a majority of the Raft nodes, it is
+    out of scope;
+  - a listing is the node's whole inventory, up to a million chunks, held
+    in the leader's memory; a busy node is listed again in full. Listing
+    only what changed is M6 work;
+  - `-replicas` must match on the nodes running replicas and on clients.
 
 ## Raft (`raft/`)
 
@@ -245,6 +332,7 @@ go test ./...
 scripts/e2e.sh DIR       # one node: back up DIR, restore, compare, damage a chunk
 scripts/cluster.sh DIR   # five nodes, killed with kill -9 two at a time
 scripts/meta.sh DIR      # five nodes with metadata: a node and the leader killed
+scripts/chaos.sh DIR     # five nodes repairing themselves after kills and rot
 ```
 
 Offline, no network.

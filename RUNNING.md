@@ -11,13 +11,14 @@ network beyond loopback.
 | `scripts/e2e.sh` | `127.0.0.1:17600`, one node | until the script ends |
 | `scripts/cluster.sh` | `127.0.0.1:17611` to `17615`, five nodes | until the script ends |
 | `scripts/meta.sh` | `127.0.0.1:17621` to `17625`, five nodes, three of them metadata replicas | until the script ends |
+| `scripts/chaos.sh` | `127.0.0.1:17631` to `17635`, five nodes, three of them metadata replicas | until the script ends |
 | `vmnode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
 
 Before a script, check its ports are free:
 
 ```
 lsof -nP -iTCP:17600 -sTCP:LISTEN
-for p in 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
+for p in 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632 17633 17634 17635; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
 ```
 
 Every script kills its nodes and deletes its temporary directory when it
@@ -29,7 +30,7 @@ hand.
 ## Unit and integration tests
 
 ```
-go test ./...          # about 30 s
+go test ./...          # about a minute
 go test -race ./...    # slower; use before committing
 ```
 
@@ -50,6 +51,31 @@ go test ./raft -run '^$' -fuzz FuzzWALRecord -fuzztime 60s
 ```
 
 A failing seed prints its settings, what broke and its last 60 events.
+
+## Repair: the planner and the chaos test
+
+The planner runs over random clusters, in memory, 500 seeds by default:
+
+```
+go test ./repair -run Converge
+VAULTMESH_SEEDS=5000 go test ./repair -run Converge
+VAULTMESH_SEED=17 go test ./repair -run Converge -v       # replay one
+```
+
+`chaos/` runs whole clusters in the test process: three metadata replicas
+and up to five storage nodes, each on a random loopback port, each with
+its heartbeats, repair worker and scrubber. The chaos test kills and
+restarts nodes and rots copies while backups upload, from a seed; two
+seeds by default, about 7 s each:
+
+```
+go test ./chaos                                  # about 30 s
+VAULTMESH_CHAOS_SEEDS=20 go test ./chaos -run Chaos -timeout 20m
+VAULTMESH_SEED=7 go test ./chaos -run Chaos -v   # replay one
+```
+
+A seed fixes what the chaos does, not the timing of the cluster under it,
+so a failing seed may not fail twice.
 
 ## One node, the real binaries
 
@@ -88,6 +114,19 @@ and backs up something else without it. It kills whichever replica leads,
 checks another leads with the catalog whole, and restores both backups
 with two nodes down. It starts both again and waits for them to be alive.
 About 30 s.
+
+## Five nodes repairing themselves
+
+```
+scripts/chaos.sh DIR
+```
+
+Five nodes, three of them metadata replicas, scrubbing every 2 s. Backs
+up `DIR`; then, while a second backup uploads, kills nodes 4 and 5 with
+`kill -9` and damages 20 chunks on node 1's disk. Starts both again and
+waits for `vm repair` to say healthy, then counts the chunk files on
+every disk: exactly three for each chunk. Both backups must restore and
+match with `diff -r`. About a minute.
 
 ## Trying it by hand
 
