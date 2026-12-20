@@ -1,4 +1,4 @@
-// Package client backs up files to Ark and restores them.
+// Package client backs up files to ARK and restores them.
 package client
 
 import (

@@ -1,4 +1,4 @@
-# Running Ark's tests and scripts
+# Running ARK's tests and scripts
 
 Everything runs offline, on one machine, with Go 1.27. Nothing needs a
 network beyond loopback.

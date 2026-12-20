@@ -1,4 +1,4 @@
-// ark backs up files to Ark and restores them.
+// ark backs up files to ARK and restores them.
 //
 //	export ARK_META=http://10.0.0.1:7600,http://10.0.0.2:7600,http://10.0.0.3:7600
 //	export ARK_TOKEN=...

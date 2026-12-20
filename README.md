@@ -1,4 +1,4 @@
-# Ark
+# ARK
 
 **Autonomous Resilient Keep.** Distributed, immutable backup storage, in Go
 with the standard library only: it preserves data when nodes, disks and

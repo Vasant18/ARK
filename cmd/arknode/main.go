@@ -1,4 +1,4 @@
-// arknode runs an Ark storage node, and optionally one of the
+// arknode runs an ARK storage node, and optionally one of the
 // metadata replicas, on one listener.
 //
 //	ARK_TOKEN=... arknode -dir /var/lib/ark -listen 127.0.0.1:7600

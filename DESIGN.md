@@ -1,7 +1,7 @@
-# Ark: distributed, immutable backup storage
+# ARK: distributed, immutable backup storage
 
 A backup on one disk dies with that disk, and a backup an attacker can delete
-is no backup. Ark keeps backups on several machines and refuses to lose
+is no backup. ARK keeps backups on several machines and refuses to lose
 them:
 
 - a file is cut into chunks, and each chunk is stored on several nodes,
@@ -205,7 +205,7 @@ loss of a minority and every node sees it in the same order.
 
 ## Threat model
 
-| Attacker | What they can do | What Ark does |
+| Attacker | What they can do | What ARK does |
 |---|---|---|
 | A dead disk, a dead node, or two | Lose chunks | R copies; repair re-replicates from the rest |
 | Bit rot, a torn write | Damage a copy silently | Hash checked on every read and by the scrubber; damaged copies quarantined and repaired |
@@ -230,7 +230,7 @@ loss of a minority and every node sees it in the same order.
 | M4 | Repair and rebalance; chaos test | Kill nodes and corrupt chunks during an upload: every backup restores, and the cluster returns to R copies |
 | M5 | Locks, retention, GC | Attacks with an admin token fail on locked backups; GC races with uploads lose nothing |
 | M6 | Hardening and numbers | Fuzzed parsers; kill tests; throughput, latency and repair-time benchmarks |
-| M7 | An ops assistant and a Rewind backend | A WAYNE agent explains cluster health from read-only tools; Rewind can keep its store on Ark |
+| M7 | An ops assistant and a Rewind backend | A WAYNE agent explains cluster health from read-only tools; Rewind can keep its store on ARK |
 
 ## Stack
 
