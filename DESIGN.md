@@ -90,9 +90,9 @@ loss of a minority and every node sees it in the same order.
   log synced before every reply, snapshots to keep the log short, and
   requests sent on to the leader. Membership of the Raft group itself is
   fixed at start; membership of the storage cluster is data in it.
-- **Built as a deterministic core** (M2): `Tick`, `Step` and `Ready`, as
-  etcd's raft is, so the simulator drives the same code the nodes run. M3
-  adds PreVote and CheckQuorum, so a partition costs no needless elections,
+- **Built as a deterministic core:** `Tick`, `Step` and `Ready`, as
+  etcd's raft is, so the simulator drives the same code the nodes run. It
+  has PreVote and CheckQuorum, so a partition costs no needless elections,
   and ReadIndex, so a read from the leader is linearizable.
 - **The state machine** holds the members, the backups, retention policies
   and GC state. Every change is a log entry, so all replicas apply the same
@@ -105,12 +105,12 @@ loss of a minority and every node sees it in the same order.
 
 ### Failure detection and repair (`repair/`)
 
-- **Heartbeats** (M3). Nodes report to the leader every second. A node
+- **Heartbeats.** Nodes report to the leader every second. A node
   silent for 5 s is suspect (still placed, not written to); after 30 s it
   is dead and leaves placement. When each node was last heard is the
   leader's alone, never logged; only changes of health are. A new leader
   starts every node's window afresh.
-- **Inventories are pulled, not pushed** (M4). A heartbeat carries only
+- **Inventories are pulled, not pushed.** A heartbeat carries only
   the store's gen, which changes with every chunk that arrives, is
   quarantined or is dropped, and whose epoch changes when the store
   opens. When the gen moves, the leader lists the node's chunks, at most
@@ -150,7 +150,7 @@ loss of a minority and every node sees it in the same order.
   what it holds hides its losses (its chunks have R−1 real copies); root on the metadata leader can direct
   drops by naming holders it controls (out of scope, like a Raft
   majority); full listings cap at a million chunks a node and are redone
-  in full when a node changes (incremental listings are M6).
+  in full when a node changes (listing only what changed is planned).
 
 ### Immutability, retention and GC (`meta/`)
 
@@ -219,21 +219,21 @@ loss of a minority and every node sees it in the same order.
 | Root on one Raft node | Speak as the other replicas | It signs only as itself; a forged batch does not verify |
 | Root on a majority of the Raft nodes | Rewrite the metadata | Out of scope, stated plainly |
 
-## Milestones
+## What is built, and when each part is done
 
-| # | Milestone | Done when |
-|---|---|---|
-| M0 | Chunker, manifests, one storage node over HTTP, scrubber, `ark put/get` against it | Round trips are exact; damaged copies are refused and quarantined; dedup measured |
-| M1 | Placement and replication across a static cluster; reads with fallback | A file survives R−1 nodes down, in a multi-process test |
-| M2 | Raft, with the simulation tester | Thousands of seeds with drops, partitions and crashes keep every safety property |
-| M3 | Metadata on Raft: members, backups; failure detection by heartbeats | Membership and backups survive a leader crash; a silent node turns suspect, then dead |
-| M4 | Repair and rebalance; chaos test | Kill nodes and corrupt chunks during an upload: every backup restores, and the cluster returns to R copies |
-| M5 | Locks, retention, GC | Attacks with an admin token fail on locked backups; GC races with uploads lose nothing |
-| M6 | Hardening and numbers | Fuzzed parsers; kill tests; throughput, latency and repair-time benchmarks |
-| M7 | An ops assistant and a Rewind backend | A WAYNE agent explains cluster health from read-only tools; Rewind can keep its store on ARK |
+| Part | Done when |
+|---|---|
+| Chunker, manifests, one storage node over HTTP, scrubber, `ark put/get` against it | Round trips are exact; damaged copies are refused and quarantined; dedup measured |
+| Placement and replication across a static cluster; reads with fallback | A file survives R−1 nodes down, in a multi-process test |
+| Raft, with the simulation tester | Thousands of seeds with drops, partitions and crashes keep every safety property |
+| Metadata on Raft: members, backups; failure detection by heartbeats | Membership and backups survive a leader crash; a silent node turns suspect, then dead |
+| Repair and rebalance; chaos test | Kill nodes and corrupt chunks during an upload: every backup restores, and the cluster returns to R copies |
+| Locks, retention, GC | Attacks with an admin token fail on locked backups; GC races with uploads lose nothing |
+| Hardening and numbers | Fuzzed parsers; kill tests; throughput, latency and repair-time benchmarks |
+| An ops assistant and a Rewind backend | A WAYNE agent explains cluster health from read-only tools; Rewind can keep its store on ARK |
 
 ## Stack
 
 Go 1.27, the standard library only. HTTP for chunks and for Raft, JSON for
 control messages. Tests run offline. Nothing in the storage path depends on a
-model: the assistant in M7 only reads.
+model: the planned ops assistant only reads.

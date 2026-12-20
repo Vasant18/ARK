@@ -13,16 +13,16 @@ architecture, the threat model and the plan.
 
 ## Status
 
-| | | |
-|---|---|---|
-| M0 | Chunker, manifests, one storage node over HTTP, scrubber, `ark put/get` | done |
-| M1 | Placement and replication across a static cluster | done |
-| M2 | Raft, with a simulation tester | done |
-| M3 | Metadata on Raft; failure detection | done |
-| M4 | Repair, rebalance, chaos test | done |
-| M5 | Locks, retention, GC | done |
-| M6 | Hardening and numbers | |
-| M7 | Ops assistant; a Rewind backend | |
+| Part | Status |
+|---|---|
+| Chunker, manifests, one storage node over HTTP, scrubber, `ark put/get` | done |
+| Placement and replication across a static cluster | done |
+| Raft, with a simulation tester | done |
+| Metadata on Raft; failure detection | done |
+| Repair, rebalance, chaos test | done |
+| Locks, retention, GC | done |
+| Hardening and numbers | planned |
+| Ops assistant; a Rewind backend | planned |
 
 ## Try it
 
@@ -362,7 +362,7 @@ ark repair     # healthy, or what is under-replicated, misplaced or surplus
   - root on the metadata leader can name holders it controls and have
     the nodes drop their copies; like a majority of the Raft nodes, it is
     out of scope;
-  - heartbeats prove only the cluster token, as in M3: whoever holds it
+  - heartbeats prove only the cluster token: whoever holds it
     can beat for a node, keeping a dead one alive or taking its tasks, so
     its repairs wait until they are handed out again 30 s later. It
     cannot make a copy go: every drop still reads and checks real copies
@@ -370,7 +370,7 @@ ark repair     # healthy, or what is under-replicated, misplaced or surplus
     the Raft replicas have, would close it;
   - a listing is the node's whole inventory, up to a million chunks, held
     in the leader's memory; a busy node is listed again in full. Listing
-    only what changed is M6 work;
+    only what changed is planned;
   - `-replicas` must match on the nodes running replicas and on clients.
 
 ## Raft (`raft/`)

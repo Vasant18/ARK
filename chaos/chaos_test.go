@@ -136,7 +136,7 @@ func seeds(t *testing.T, def int) []uint64 {
 	return out
 }
 
-// The milestone's test. Five nodes; while backups upload, nodes are
+// The main chaos test. Five nodes; while backups upload, nodes are
 // killed and started again, two down at most, and copies rot, at most one
 // copy of any chunk. Then everything comes back: every backup restores,
 // byte for byte, and every chunk is on exactly its R nodes, each copy

@@ -199,7 +199,7 @@ func TestATokenCannotDestroyLockedBackups(t *testing.T) {
 	must(t, c.restore(ids[2], srcs[2]))
 }
 
-// The milestone's second test. Uploads of trees that share files run
+// The second chaos test. Uploads of trees that share files run
 // while collection runs every 200 ms, and backups are forgotten as they
 // go, so collection keeps deleting chunks new uploads are counting on, or
 // sending again. Every backup still in the catalog restores, the disks
