@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/raft"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/raft"
 )
 
 var t0 = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)

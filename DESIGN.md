@@ -1,7 +1,7 @@
-# VaultMesh: distributed, immutable backup storage
+# Ark: distributed, immutable backup storage
 
 A backup on one disk dies with that disk, and a backup an attacker can delete
-is no backup. VaultMesh keeps backups on several machines and refuses to lose
+is no backup. Ark keeps backups on several machines and refuses to lose
 them:
 
 - a file is cut into chunks, and each chunk is stored on several nodes,
@@ -29,7 +29,7 @@ metadata lives in a Raft group of three or five nodes, so it survives the
 loss of a minority and every node sees it in the same order.
 
 ```
-                   vm (client): chunk, hash, upload, commit
+                   ark (client): chunk, hash, upload, commit
                      |                       |
           chunks: to the R nodes      commits: to the Raft leader
           rendezvous hashing picks           |
@@ -54,7 +54,7 @@ loss of a minority and every node sees it in the same order.
   order. It is stored as a chunk itself, so it is replicated, deduplicated
   and checked the same way. A backup is its manifest's hash.
 
-### Storage nodes (`node/`, `vmnode`)
+### Storage nodes (`node/`, `arknode`)
 
 - **Write-once, read-only files.** A chunk is written to a temporary file,
   synced, renamed into place under its hash, made read-only, and its
@@ -205,7 +205,7 @@ loss of a minority and every node sees it in the same order.
 
 ## Threat model
 
-| Attacker | What they can do | What VaultMesh does |
+| Attacker | What they can do | What Ark does |
 |---|---|---|
 | A dead disk, a dead node, or two | Lose chunks | R copies; repair re-replicates from the rest |
 | Bit rot, a torn write | Damage a copy silently | Hash checked on every read and by the scrubber; damaged copies quarantined and repaired |
@@ -223,14 +223,14 @@ loss of a minority and every node sees it in the same order.
 
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | Chunker, manifests, one storage node over HTTP, scrubber, `vm put/get` against it | Round trips are exact; damaged copies are refused and quarantined; dedup measured |
+| M0 | Chunker, manifests, one storage node over HTTP, scrubber, `ark put/get` against it | Round trips are exact; damaged copies are refused and quarantined; dedup measured |
 | M1 | Placement and replication across a static cluster; reads with fallback | A file survives R−1 nodes down, in a multi-process test |
 | M2 | Raft, with the simulation tester | Thousands of seeds with drops, partitions and crashes keep every safety property |
 | M3 | Metadata on Raft: members, backups; failure detection by heartbeats | Membership and backups survive a leader crash; a silent node turns suspect, then dead |
 | M4 | Repair and rebalance; chaos test | Kill nodes and corrupt chunks during an upload: every backup restores, and the cluster returns to R copies |
 | M5 | Locks, retention, GC | Attacks with an admin token fail on locked backups; GC races with uploads lose nothing |
 | M6 | Hardening and numbers | Fuzzed parsers; kill tests; throughput, latency and repair-time benchmarks |
-| M7 | An ops assistant and a Rewind backend | A WAYNE agent explains cluster health from read-only tools; Rewind can keep its store on VaultMesh |
+| M7 | An ops assistant and a Rewind backend | A WAYNE agent explains cluster health from read-only tools; Rewind can keep its store on Ark |
 
 ## Stack
 

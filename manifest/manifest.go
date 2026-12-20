@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 // Kind is what an entry is.

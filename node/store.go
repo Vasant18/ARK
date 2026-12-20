@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 var (
@@ -208,7 +208,7 @@ func (s *Store) quarantine(h chunk.Hash, why string) {
 	if err := os.Rename(src, dst); errors.Is(err, fs.ErrNotExist) {
 		return // another read moved it first
 	} else if err != nil {
-		log.Printf("vaultmesh: could not quarantine %s: %v", h, err)
+		log.Printf("ark: could not quarantine %s: %v", h, err)
 		return
 	}
 	syncDir(filepath.Dir(src))
@@ -216,7 +216,7 @@ func (s *Store) quarantine(h chunk.Hash, why string) {
 	s.bytes.Add(-info.Size())
 	s.quarantined.Add(1)
 	s.changes.Add(1)
-	log.Printf("vaultmesh: quarantined chunk %s: %s", h, why)
+	log.Printf("ark: quarantined chunk %s: %s", h, why)
 }
 
 // Drop removes the node's copy of h. Nothing on the HTTP API calls it: only

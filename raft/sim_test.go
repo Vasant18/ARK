@@ -18,7 +18,7 @@ import (
 // compacted. Raft's safety properties are checked after every step, and a
 // failing seed replays exactly:
 //
-//	VAULTMESH_SEED=1234 go test ./raft -run TestSimulation -v
+//	ARK_SEED=1234 go test ./raft -run TestSimulation -v
 
 // disk is what a node keeps through a crash: what each Ready persisted,
 // folded in as the WAL folds it.
@@ -481,15 +481,15 @@ func (s *sim) allApplied(i uint64) bool {
 }
 
 func (s *sim) report() string {
-	return fmt.Sprintf("seed %d (%d nodes, drop %.2f, dup %.2f, delay ≤%d, crashes %.3f, batch %d, prevote %v, checkquorum %v): %s\nreplay: VAULTMESH_SEED=%d go test ./raft -run TestSimulation -v\nlast events:\n%s",
+	return fmt.Sprintf("seed %d (%d nodes, drop %.2f, dup %.2f, delay ≤%d, crashes %.3f, batch %d, prevote %v, checkquorum %v): %s\nreplay: ARK_SEED=%d go test ./raft -run TestSimulation -v\nlast events:\n%s",
 		s.seed, len(s.peers), s.drop, s.dup, s.delay, s.crashRate, s.batch, s.preVote, s.checkQuorum, s.failed, s.seed, strings.Join(s.trace[max(0, len(s.trace)-60):], "\n"))
 }
 
 func seeds() (from, n uint64) {
-	if v, err := strconv.ParseUint(os.Getenv("VAULTMESH_SEED"), 10, 64); err == nil {
+	if v, err := strconv.ParseUint(os.Getenv("ARK_SEED"), 10, 64); err == nil {
 		return v, 1
 	}
-	if v, err := strconv.ParseUint(os.Getenv("VAULTMESH_SEEDS"), 10, 64); err == nil {
+	if v, err := strconv.ParseUint(os.Getenv("ARK_SEEDS"), 10, 64); err == nil {
 		return 1, v
 	}
 	return 1, 300

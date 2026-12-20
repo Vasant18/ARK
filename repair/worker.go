@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/place"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/place"
 )
 
 // MaxNodes is the most nodes a task may name.
@@ -86,7 +86,7 @@ func (w *Worker) GiveAt(ts []Task, sent time.Time) int {
 	for _, t := range ts {
 		if err := w.check(t); err != nil {
 			w.failed.Add(1)
-			log.Printf("vaultmesh: repair: refused a task: %v", err)
+			log.Printf("ark: repair: refused a task: %v", err)
 			continue
 		}
 		w.mu.Lock()
@@ -121,7 +121,7 @@ func (w *Worker) Run(ctx context.Context, n int) {
 					w.mu.Unlock()
 					if err != nil && ctx.Err() == nil {
 						w.failed.Add(1)
-						log.Printf("vaultmesh: repair: %s %s: %v", t.Kind, t.Chunk, err)
+						log.Printf("ark: repair: %s %s: %v", t.Kind, t.Chunk, err)
 					}
 				}
 			}

@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/meta"
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/repair"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/meta"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/repair"
 )
 
 func (c *cluster) backup(src string) chunk.Hash {
@@ -118,7 +118,7 @@ func TestJoiningNodesTakeTheirShareAndTheOldCopiesGo(t *testing.T) {
 }
 
 func seeds(t *testing.T, def int) []uint64 {
-	if s := os.Getenv("VAULTMESH_SEED"); s != "" {
+	if s := os.Getenv("ARK_SEED"); s != "" {
 		n, err := strconv.ParseUint(s, 10, 64)
 		if err != nil {
 			t.Fatal(err)
@@ -126,7 +126,7 @@ func seeds(t *testing.T, def int) []uint64 {
 		return []uint64{n}
 	}
 	n := def
-	if s := os.Getenv("VAULTMESH_CHAOS_SEEDS"); s != "" {
+	if s := os.Getenv("ARK_CHAOS_SEEDS"); s != "" {
 		n, _ = strconv.Atoi(s)
 	}
 	var out []uint64

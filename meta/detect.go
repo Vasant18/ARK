@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/raft"
-	"github.com/Vasant18/vaultmesh/repair"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/raft"
+	"github.com/Vasant18/ark/repair"
 )
 
 // The leader judges storage nodes by their heartbeats. When each was last

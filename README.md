@@ -1,6 +1,8 @@
-# VaultMesh
+# Ark
 
-Distributed, immutable backup storage, in Go with the standard library only.
+**Autonomous Resilient Keep.** Distributed, immutable backup storage, in Go
+with the standard library only: it preserves data when nodes, disks and
+even admin credentials fail.
 
 A file is cut into content-defined chunks. Each chunk is stored on several
 nodes, named by its SHA-256, so every copy can be checked against its name.
@@ -13,7 +15,7 @@ architecture, the threat model and the plan.
 
 | | | |
 |---|---|---|
-| M0 | Chunker, manifests, one storage node over HTTP, scrubber, `vm put/get` | done |
+| M0 | Chunker, manifests, one storage node over HTTP, scrubber, `ark put/get` | done |
 | M1 | Placement and replication across a static cluster | done |
 | M2 | Raft, with a simulation tester | done |
 | M3 | Metadata on Raft; failure detection | done |
@@ -28,14 +30,14 @@ See [RUNNING.md](RUNNING.md) for the tests, the scripts and the ports they
 use. By hand, with three nodes:
 
 ```
-go build ./cmd/vm ./cmd/vmnode
-export VAULTMESH_TOKEN=$(openssl rand -hex 16)
-for i in 1 2 3; do ./vmnode -dir /tmp/vm-$i -listen 127.0.0.1:760$i & done
-export VAULTMESH_NODES=a=http://127.0.0.1:7601,b=http://127.0.0.1:7602,c=http://127.0.0.1:7603
-./vm put ~/src/project      # prints the backup's id
-./vm ls ID
-./vm get ID /tmp/restored
-./vm status
+go build ./cmd/ark ./cmd/arknode
+export ARK_TOKEN=$(openssl rand -hex 16)
+for i in 1 2 3; do ./arknode -dir /tmp/ark-$i -listen 127.0.0.1:760$i & done
+export ARK_NODES=a=http://127.0.0.1:7601,b=http://127.0.0.1:7602,c=http://127.0.0.1:7603
+./ark put ~/src/project      # prints the backup's id
+./ark ls ID
+./ark get ID /tmp/restored
+./ark status
 ```
 
 ## A cluster
@@ -71,14 +73,14 @@ Which nodes there are and how they are, and which backups exist, are kept
 by three or five of the nodes, replicated by Raft.
 
 ```
-vmnode -gen-raft-key raft.key              # each replica's key; prints the public half
-vmnode -dir D -listen ADDR -id n1 -meta URL1,URL2,URL3 \
+arknode -gen-raft-key raft.key              # each replica's key; prints the public half
+arknode -dir D -listen ADDR -id n1 -meta URL1,URL2,URL3 \
   -raft-id 1 -raft-key raft.key -raft-dir D/raft -raft-peers 1=URL1,2=URL2,3=URL3 -raft-keys 1=HEX1,2=HEX2,3=HEX3
-export VAULTMESH_META=URL1,URL2,URL3
-vm member add n1 URL1                      # a node joins only when added
-vm put -set laptop ~/src                   # stored, and recorded in the catalog
-vm backups laptop
-vm members                                 # health, silence, what each last reported
+export ARK_META=URL1,URL2,URL3
+ark member add n1 URL1                      # a node joins only when added
+ark put -set laptop ~/src                   # stored, and recorded in the catalog
+ark backups laptop
+ark members                                 # health, silence, what each last reported
 ```
 
 - **One loop owns each replica's Raft node.** It ticks, steps, saves to the
@@ -118,7 +120,7 @@ vm members                                 # health, silence, what each last rep
   silence and dead after 30 s, and alive when heard again. A new leader
   gives every node a full window before judging it, so a failover kills no
   live node. Heartbeats count only from nodes an operator added.
-- **Clients follow health.** With `VAULTMESH_META`, `vm` takes the nodes
+- **Clients follow health.** With `ARK_META`, `ark` takes the nodes
   from the metadata: dead ones are left out of placement, and suspect ones
   are read from but not written to, so placement does not move for a blip.
 - **Tested:**
@@ -137,18 +139,18 @@ taking a chunk a backup still needs, even one an upload in progress is
 counting on.
 
 ```
-vm policy laptop -lock 30d -keep-daily 7 -keep-weekly 4   # the lock may only grow
-vm put -set laptop ~/src       # locked for 30 days from now
-vm backups laptop              # each with the time it is locked until
-vm lock laptop ID 365d         # lock one longer; never shorter
-vm forget laptop ID            # refused until its lock ends
-vm gc                          # how far collection has got
+ark policy laptop -lock 30d -keep-daily 7 -keep-weekly 4   # the lock may only grow
+ark put -set laptop ~/src       # locked for 30 days from now
+ark backups laptop              # each with the time it is locked until
+ark lock laptop ID 365d         # lock one longer; never shorter
+ark forget laptop ID            # refused until its lock ends
+ark gc                          # how far collection has got
 ```
 
 - **Locks.** A set's policy locks every backup committed to it, from the
   commit. A lock can be lengthened, never shortened, and a policy's lock
   can only grow, as S3 Object Lock's compliance mode works. A backup can
-  be forgotten only once its lock has ended: by `vm forget`, or by
+  be forgotten only once its lock has ended: by `ark forget`, or by
   retention. Committing the same tree again, which is the same backup,
   locks it afresh, so a set backed up daily without changes stays locked.
 - **Retention** keeps, per set, the newest N backups and the newest of
@@ -175,7 +177,7 @@ vm gc                          # how far collection has got
   - a session cannot begin while a sweep is pending, and a commit is
     refused, as swept, if a sweep was pending when its session began or
     finished since. The client uploads again in a new session, sending
-    only what the sweep took. `vm put` does this by itself, and waits
+    only what the sweep took. `ark put` does this by itself, and waits
     while a sweep is pending;
   - a node's deletes expire 20 s after the heartbeat whose answer
     carried them was sent, which is before the leader gave them, so
@@ -269,7 +271,7 @@ The metadata leader keeps every chunk on its R nodes: after a node dies,
 after rot, and after a node joins.
 
 ```
-vm repair     # healthy, or what is under-replicated, misplaced or surplus
+ark repair     # healthy, or what is under-replicated, misplaced or surplus
 ```
 
 - **The leader plans; the nodes act.** A heartbeat carries the store's
@@ -291,7 +293,7 @@ vm repair     # healthy, or what is under-replicated, misplaced or surplus
   the chunk from every one of the R and checks each copy. A copy they
   only claim to hold does not count.
 - **An address is not a node.** Each node puts its id on every answer,
-  in a `Vaultmesh-Node` header, and the id is checked on the answer that
+  in an `Ark-Node` header, and the id is checked on the answer that
   carries the data, so a name that resolves anew between two requests
   gains nothing. The leader takes a listing page only from the member's
   own id, and a dropping node takes a holder's copy only from the
@@ -419,7 +421,7 @@ The metadata rests on Raft, implemented here.
   node. Over 300 seeds the run has 5,299 crashes, 3,568 partitions, 3,652
   leaders, 14,829 snapshots sent and 224,763 entries committed. 3,000 seeds
   pass. A failing seed prints its last events and replays exactly with
-  `VAULTMESH_SEED=N`.
+  `ARK_SEED=N`.
 - **Checked against bugs planted on purpose.** Each of these, put into the
   core, fails the tests:
 

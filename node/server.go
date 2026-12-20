@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 // MinToken is the shortest cluster token a node takes.
@@ -19,7 +19,7 @@ const MinToken = 16
 
 // IDHeader carries the node's id on every answer, so a client can tell
 // which node gave it this answer, not only an earlier one at the address.
-const IDHeader = "Vaultmesh-Node"
+const IDHeader = "Ark-Node"
 
 // Server serves a store over HTTP:
 //
@@ -79,7 +79,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		const prefix = "Bearer "
 		got := r.Header.Get("Authorization")
 		if len(got) < len(prefix) || got[:len(prefix)] != prefix || subtle.ConstantTimeCompare([]byte(got[len(prefix):]), s.token) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="vaultmesh"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="ark"`)
 			fail(w, http.StatusUnauthorized, "a cluster token is needed")
 			return
 		}
@@ -226,7 +226,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 // failed logs an error the client cannot act on and says only that it
 // happened: paths on the node are the node's business.
 func failed(w http.ResponseWriter, what string, err error) {
-	log.Printf("vaultmesh: %s: %v", what, err)
+	log.Printf("ark: %s: %v", what, err)
 	fail(w, http.StatusInternalServerError, what+" failed; see the node's log")
 }
 

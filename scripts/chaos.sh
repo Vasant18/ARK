@@ -16,30 +16,30 @@ cleanup() {
 }
 trap cleanup EXIT
 go build -o "$work/bin/" ./cmd/...
-export VAULTMESH_TOKEN=chaos-token-0123456789
+export ARK_TOKEN=chaos-token-0123456789
 port() { echo $((17630 + $1)); }
 url() { echo "http://127.0.0.1:$(port "$1")"; }
 
 peers="" keys="" meta=""
 for i in 1 2 3; do
-  pub=$("$work/bin/vmnode" -gen-raft-key "$work/raft$i.key")
+  pub=$("$work/bin/arknode" -gen-raft-key "$work/raft$i.key")
   peers+="${peers:+,}$i=$(url "$i")"; keys+="${keys:+,}$i=$pub"; meta+="${meta:+,}$(url "$i")"
 done
-export VAULTMESH_META=$meta
+export ARK_META=$meta
 
 start() {
   local i=$1 extra=()
   if (( i <= 3 )); then
     extra=(-raft-id "$i" -raft-key "$work/raft$i.key" -raft-dir "$work/raft$i" -raft-peers "$peers" -raft-keys "$keys")
   fi
-  "$work/bin/vmnode" -dir "$work/node$i" -listen "127.0.0.1:$(port "$i")" -id "n$i" -meta "$meta" \
+  "$work/bin/arknode" -dir "$work/node$i" -listen "127.0.0.1:$(port "$i")" -id "n$i" -meta "$meta" \
     -suspect-after 2s -dead-after 5s -scrub-every 2s -scrub-rate 0 ${extra[@]+"${extra[@]}"} 2>>"$work/node$i.log" &
   pids[$i]=$!
 }
 stop() { kill -9 "${pids[$1]}"; wait "${pids[$1]}" 2>/dev/null || true; }
 ok() { echo "  ok: $*"; }
 fail() { echo "  FAIL: $*"; tail -5 "$work"/node*.log; exit 1; }
-health() { "$work/bin/vm" members | awk -v id="$1" '$1 == id { print $2 }'; }
+health() { "$work/bin/ark" members | awk -v id="$1" '$1 == id { print $2 }'; }
 waitfor() { # id health seconds
   for _ in $(seq $(($3 * 10))); do [[ $(health "$1" 2>/dev/null) == "$2" ]] && return 0; sleep 0.1; done
   fail "$1 did not turn $2 within $3 s; it is $(health "$1")"
@@ -53,17 +53,17 @@ copies() { # chunk files on all the nodes' disks, and distinct chunks
 
 for i in 1 2 3 4 5; do start "$i"; done
 for i in 1 2 3 4 5; do
-  for _ in $(seq 100); do "$work/bin/vm" member add "n$i" "$(url "$i")" >/dev/null 2>&1 && break; sleep 0.1; done
+  for _ in $(seq 100); do "$work/bin/ark" member add "n$i" "$(url "$i")" >/dev/null 2>&1 && break; sleep 0.1; done
 done
 for i in 1 2 3 4 5; do waitfor "n$i" alive 10; done
-first=$("$work/bin/vm" put -set first "$SRC" | tail -1)
+first=$("$work/bin/ark" put -set first "$SRC" | tail -1)
 ok "five nodes, a first backup: $first"
 
 # A second backup, of a copy with a file changed, uploads while the chaos
 # happens.
 cp -R "$SRC" "$work/src2"
-head -c 3000000 /dev/urandom >"$work/src2/vaultmesh-chaos.bin"
-("$work/bin/vm" put -set second "$work/src2" >"$work/put2.out" 2>&1; echo $? >"$work/put2.rc") &
+head -c 3000000 /dev/urandom >"$work/src2/ark-chaos.bin"
+("$work/bin/ark" put -set second "$work/src2" >"$work/put2.out" 2>&1; echo $? >"$work/put2.rc") &
 put=$!
 sleep 0.3
 stop 4; stop 5
@@ -75,7 +75,7 @@ ok "during the upload: nodes 4 and 5 killed with kill -9, $n chunks damaged on n
 wait "$put" || true
 if [[ $(cat "$work/put2.rc") != 0 ]]; then
   # Too many nodes went at once for it: a user would try again.
-  "$work/bin/vm" put -set second "$work/src2" >"$work/put2.out" 2>&1 || fail "the second backup: $(cat "$work/put2.out")"
+  "$work/bin/ark" put -set second "$work/src2" >"$work/put2.out" 2>&1 || fail "the second backup: $(cat "$work/put2.out")"
 fi
 second=$(tail -1 "$work/put2.out")
 ok "the second backup went in with two nodes down: $second"
@@ -85,11 +85,11 @@ waitfor n4 alive 15; waitfor n5 alive 15
 back=$SECONDS
 healthy=""
 for _ in $(seq 1200); do
-  out=$("$work/bin/vm" repair 2>/dev/null || true)
+  out=$("$work/bin/ark" repair 2>/dev/null || true)
   if [[ $out == healthy:* ]]; then healthy=$out; break; fi
   sleep 0.1
 done
-[[ -n $healthy ]] || fail "not healthy within 120 s: $("$work/bin/vm" repair)"
+[[ -n $healthy ]] || fail "not healthy within 120 s: $("$work/bin/ark" repair)"
 read -r all distinct < <(copies)
 (( all == 3 * distinct )) || fail "$all chunk files for $distinct chunks"
 q=$(find "$work"/node*/quarantine -type f | wc -l | tr -d ' ')
@@ -97,9 +97,9 @@ q=$(find "$work"/node*/quarantine -type f | wc -l | tr -d ' ')
 ok "repaired $((SECONDS - back)) s after both were back: ${healthy%%;*}; $all files on disk for $distinct chunks, exactly three each; $q damaged copies quarantined"
 
 rm -rf "$work/r1" "$work/r2"
-"$work/bin/vm" get "$first" "$work/r1" >/dev/null || fail "restoring the first backup"
+"$work/bin/ark" get "$first" "$work/r1" >/dev/null || fail "restoring the first backup"
 diff -r "$SRC" "$work/r1" >/dev/null || fail "the first restore differs"
-"$work/bin/vm" get "$second" "$work/r2" >/dev/null || fail "restoring the second backup"
+"$work/bin/ark" get "$second" "$work/r2" >/dev/null || fail "restoring the second backup"
 diff -r "$work/src2" "$work/r2" >/dev/null || fail "the second restore differs"
 ok "both backups restore, and diff -r finds nothing different"
 echo "all checks passed"

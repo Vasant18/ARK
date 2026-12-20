@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/place"
-	"github.com/Vasant18/vaultmesh/raft"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/place"
+	"github.com/Vasant18/ark/raft"
 )
 
 // Collection, run by the leader every GCEvery:
@@ -269,7 +269,7 @@ func (s *Server) finishSweep(ctx context.Context, term uint64, v view) error {
 	if !done {
 		return nil
 	}
-	log.Printf("vaultmesh: gc: round %d swept: %d chunks gone from every live node", round, len(v.pending))
+	log.Printf("ark: gc: round %d swept: %d chunks gone from every live node", round, len(v.pending))
 	return s.Propose(ctx, Command{Op: OpSwept, At: time.Now().UTC(), Round: round})
 }
 

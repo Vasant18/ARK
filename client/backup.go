@@ -13,8 +13,8 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/manifest"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/manifest"
 )
 
 // Uploads is how many chunks go up at once.

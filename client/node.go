@@ -1,4 +1,4 @@
-// Package client backs up files to VaultMesh and restores them.
+// Package client backs up files to Ark and restores them.
 package client
 
 import (
@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/node"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/node"
 )
 
 // ErrNotFound means a node has no good copy of a chunk.

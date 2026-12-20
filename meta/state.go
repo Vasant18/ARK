@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/place"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/place"
 )
 
 // Health is how a storage node is, as the leader judges from heartbeats.

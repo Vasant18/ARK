@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/manifest"
-	"github.com/Vasant18/vaultmesh/meta"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/manifest"
+	"github.com/Vasant18/ark/meta"
 )
 
 // uses is every chunk a backup needs, its manifest included.

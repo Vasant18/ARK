@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 func must(t *testing.T, err error) {

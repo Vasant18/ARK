@@ -1,4 +1,4 @@
-# Running VaultMesh's tests and scripts
+# Running Ark's tests and scripts
 
 Everything runs offline, on one machine, with Go 1.27. Nothing needs a
 network beyond loopback.
@@ -13,7 +13,7 @@ network beyond loopback.
 | `scripts/meta.sh` | `127.0.0.1:17621` to `17625`, five nodes, three of them metadata replicas | until the script ends |
 | `scripts/chaos.sh` | `127.0.0.1:17631` to `17635`, five nodes, three of them metadata replicas | until the script ends |
 | `scripts/gc.sh` | `127.0.0.1:17641` to `17643`, three nodes, each a metadata replica | until the script ends |
-| `vmnode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
+| `arknode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
 
 Before a script, check its ports are free:
 
@@ -24,7 +24,7 @@ for p in 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632
 
 Every script kills its nodes and deletes its temporary directory when it
 ends, pass or fail. If a script is itself killed, stop what it left with
-`pkill -f 'vmnode -dir .*/tmp\.[A-Za-z0-9]*/node'`, which matches only the
+`pkill -f 'arknode -dir .*/tmp\.[A-Za-z0-9]*/node'`, which matches only the
 scripts' nodes, under `mktemp`'s directories, and never one started by
 hand.
 
@@ -46,8 +46,8 @@ the cores:
 
 ```
 go test ./raft -run TestSimulation                       # 300 seeds
-VAULTMESH_SEEDS=3000 go test ./raft -run TestSimulation  # more; minutes
-VAULTMESH_SEED=1234 go test ./raft -run TestSimulation -v # replay one
+ARK_SEEDS=3000 go test ./raft -run TestSimulation  # more; minutes
+ARK_SEED=1234 go test ./raft -run TestSimulation -v # replay one
 go test ./raft -run '^$' -fuzz FuzzWALRecord -fuzztime 60s
 ```
 
@@ -59,8 +59,8 @@ The planner runs over random clusters, in memory, 500 seeds by default:
 
 ```
 go test ./repair -run Converge
-VAULTMESH_SEEDS=5000 go test ./repair -run Converge
-VAULTMESH_SEED=17 go test ./repair -run Converge -v       # replay one
+ARK_SEEDS=5000 go test ./repair -run Converge
+ARK_SEED=17 go test ./repair -run Converge -v       # replay one
 ```
 
 `chaos/` runs whole clusters in the test process: three metadata replicas
@@ -71,8 +71,8 @@ seeds by default, about 7 s each:
 
 ```
 go test ./chaos                                  # about 30 s
-VAULTMESH_CHAOS_SEEDS=20 go test ./chaos -run Chaos -timeout 20m
-VAULTMESH_SEED=7 go test ./chaos -run Chaos -v   # replay one
+ARK_CHAOS_SEEDS=20 go test ./chaos -run Chaos -timeout 20m
+ARK_SEED=7 go test ./chaos -run Chaos -v   # replay one
 ```
 
 A seed fixes what the chaos does, not the timing of the cluster under it,
@@ -86,8 +86,8 @@ must lose chunks:
 
 ```
 go test ./meta -run 'Collection|EachRule'
-VAULTMESH_SEEDS=5000 go test ./meta -run Collection
-VAULTMESH_SEED=13 go test ./meta -run Collection -v       # replay one
+ARK_SEEDS=5000 go test ./meta -run Collection
+ARK_SEED=13 go test ./meta -run Collection -v       # replay one
 ```
 
 A seed replays exactly. A failing one prints its last 40 steps.
@@ -152,22 +152,22 @@ scripts/chaos.sh DIR
 Five nodes, three of them metadata replicas, scrubbing every 2 s. Backs
 up `DIR`; then, while a second backup uploads, kills nodes 4 and 5 with
 `kill -9` and damages 20 chunks on node 1's disk. Starts both again and
-waits for `vm repair` to say healthy, then counts the chunk files on
+waits for `ark repair` to say healthy, then counts the chunk files on
 every disk: exactly three for each chunk. Both backups must restore and
 match with `diff -r`. About a minute.
 
 ## Trying it by hand
 
 ```
-go build ./cmd/vm ./cmd/vmnode
-export VAULTMESH_TOKEN=$(openssl rand -hex 16)
-./vmnode -dir /tmp/vm-a -listen 127.0.0.1:7600 &
-export VAULTMESH_NODES=a=http://127.0.0.1:7600
-./vm put DIR             # prints the backup's id
-./vm get ID /tmp/restored
-./vm status
+go build ./cmd/ark ./cmd/arknode
+export ARK_TOKEN=$(openssl rand -hex 16)
+./arknode -dir /tmp/ark-a -listen 127.0.0.1:7600 &
+export ARK_NODES=a=http://127.0.0.1:7600
+./ark put DIR             # prints the backup's id
+./ark get ID /tmp/restored
+./ark status
 kill %1                  # stop the node
 ```
 
-The node's chunks stay in `/tmp/vm-a` until you delete it. Several nodes
-need a `-dir` and a `-listen` each, and all of them in `VAULTMESH_NODES`.
+The node's chunks stay in `/tmp/ark-a` until you delete it. Several nodes
+need a `-dir` and a `-listen` each, and all of them in `ARK_NODES`.

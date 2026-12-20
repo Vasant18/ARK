@@ -23,7 +23,7 @@ import (
 // A batch carries, in a header, its sender, time, body length and body
 // hash, signed:
 //
-//	X-Vaultmesh-Raft: <from> <unix seconds> <length> <sha-256 hex> <base64 signature>
+//	X-Ark-Raft: <from> <unix seconds> <length> <sha-256 hex> <base64 signature>
 //
 // The signature covers those and the receiver, so it is checked before a
 // byte of the body is read: a claim nobody signed never holds a slot. The
@@ -31,12 +31,12 @@ import (
 // and repeated messages in its stride, so the time only bounds how long a
 // captured batch could be replayed.
 const (
-	raftHeader = "X-Vaultmesh-Raft"
+	raftHeader = "X-Ark-Raft"
 	maxSkew    = 60 * time.Second
 )
 
 func signed(from, to uint64, at, length int64, sum [32]byte) []byte {
-	return fmt.Appendf(nil, "vaultmesh raft v2\n%d\n%d\n%d\n%d\n%x\n", from, to, at, length, sum)
+	return fmt.Appendf(nil, "ark raft v2\n%d\n%d\n%d\n%d\n%x\n", from, to, at, length, sum)
 }
 
 func sign(key ed25519.PrivateKey, from, to uint64, at time.Time, body []byte) string {

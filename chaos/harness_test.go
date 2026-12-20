@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/meta"
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/place"
-	"github.com/Vasant18/vaultmesh/repair"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/meta"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/place"
+	"github.com/Vasant18/ark/repair"
 )
 
 const (
@@ -196,7 +196,7 @@ func (c *cluster) kill(s *storage) {
 	s.wg.Wait()
 }
 
-// chunks is a client for the cluster as the metadata has it, as vm builds
+// chunks is a client for the cluster as the metadata has it, as ark builds
 // one: dead nodes left out, suspect ones not written to.
 func (c *cluster) chunks(ctx context.Context) (*client.Cluster, error) {
 	all, err := c.meta.Members(ctx)

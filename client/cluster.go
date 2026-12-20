@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/place"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/place"
 )
 
 // Cluster keeps each chunk on the R nodes that rank highest for it, and

@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/raft"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/raft"
 )
 
 // Config is one metadata replica.
@@ -255,7 +255,7 @@ func (s *Server) run() {
 		if err := s.ready(); err != nil {
 			// The log could not be written: going on would promise what a
 			// crash could take back.
-			log.Printf("vaultmesh: metadata replica %d stops: %v", s.cfg.ID, err)
+			log.Printf("ark: metadata replica %d stops: %v", s.cfg.ID, err)
 			s.broken.Store(&err)
 			return
 		}
@@ -513,7 +513,7 @@ func pack(ms []raft.Message, limit int) [][]byte {
 			continue
 		}
 		if len(b)+2 > limit {
-			log.Printf("vaultmesh: a %s message of %d bytes is over the %d a peer takes; dropped", m.Type, len(b), limit)
+			log.Printf("ark: a %s message of %d bytes is over the %d a peer takes; dropped", m.Type, len(b), limit)
 			continue
 		}
 		if len(body) > 1 && len(body)+len(b)+2 > limit {

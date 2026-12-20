@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/place"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/place"
 )
 
 func hashes(n int) []chunk.Hash {
@@ -263,7 +263,7 @@ func copies(ms []Member, h chunk.Hash) int {
 }
 
 func seeds(t *testing.T, def int) []uint64 {
-	if s := os.Getenv("VAULTMESH_SEED"); s != "" {
+	if s := os.Getenv("ARK_SEED"); s != "" {
 		n, err := strconv.ParseUint(s, 10, 64)
 		if err != nil {
 			t.Fatal(err)
@@ -271,7 +271,7 @@ func seeds(t *testing.T, def int) []uint64 {
 		return []uint64{n}
 	}
 	n := def
-	if s := os.Getenv("VAULTMESH_SEEDS"); s != "" {
+	if s := os.Getenv("ARK_SEEDS"); s != "" {
 		n, _ = strconv.Atoi(s)
 	}
 	var out []uint64
@@ -305,7 +305,7 @@ func TestPlansNeverLoseACopyAndConverge(t *testing.T) {
 		}
 		fail := func(round int, format string, args ...any) {
 			t.Helper()
-			t.Fatalf("seed %d (VAULTMESH_SEED=%d), %d nodes, r %d, round %d: %s", seed, seed, n, r, round, fmt.Sprintf(format, args...))
+			t.Fatalf("seed %d (ARK_SEED=%d), %d nodes, r %d, round %d: %s", seed, seed, n, r, round, fmt.Sprintf(format, args...))
 		}
 		for round := range 30 {
 			// The first rounds are rough; the last are calm.

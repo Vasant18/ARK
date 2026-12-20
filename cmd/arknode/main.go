@@ -1,15 +1,15 @@
-// vmnode runs a VaultMesh storage node, and optionally one of the
+// arknode runs an Ark storage node, and optionally one of the
 // metadata replicas, on one listener.
 //
-//	VAULTMESH_TOKEN=... vmnode -dir /var/lib/vaultmesh -listen 127.0.0.1:7600
+//	ARK_TOKEN=... arknode -dir /var/lib/ark -listen 127.0.0.1:7600
 //
 // In a cluster with metadata, a node has an id and sends the metadata
 // leader a heartbeat every second, and carries out the repair tasks in the
 // answers; three or five nodes also run a replica:
 //
-//	vmnode -gen-raft-key /var/lib/vaultmesh/raft.key   # prints the public key
-//	vmnode -dir D -listen ADDR -id n1 -meta URL1,URL2,URL3 \
-//	  -raft-id 1 -raft-key /var/lib/vaultmesh/raft.key -raft-dir D/raft \
+//	arknode -gen-raft-key /var/lib/ark/raft.key   # prints the public key
+//	arknode -dir D -listen ADDR -id n1 -meta URL1,URL2,URL3 \
+//	  -raft-id 1 -raft-key /var/lib/ark/raft.key -raft-dir D/raft \
 //	  -raft-peers 1=URL1,2=URL2,3=URL3 -raft-keys 1=HEX1,2=HEX2,3=HEX3
 //
 // The cluster token comes from the environment, not a flag, so it does not
@@ -31,9 +31,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/meta"
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/repair"
+	"github.com/Vasant18/ark/meta"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/repair"
 )
 
 func main() {
@@ -65,10 +65,10 @@ func main() {
 				return
 			}
 		}
-		log.Fatalf("vmnode: %v", err)
+		log.Fatalf("arknode: %v", err)
 	}
 	if *dir == "" {
-		fmt.Fprintln(os.Stderr, "usage: VAULTMESH_TOKEN=... vmnode -dir DIR [-listen ADDR] [-id ID -meta URL,...] [-raft-id N ...]")
+		fmt.Fprintln(os.Stderr, "usage: ARK_TOKEN=... arknode -dir DIR [-listen ADDR] [-id ID -meta URL,...] [-raft-id N ...]")
 		os.Exit(2)
 	}
 	o := opts{dir: *dir, listen: *listen, every: *every, rate: *rate << 20, id: *id, suspect: *suspect, dead: *dead, replicas: *replicas, gcEvery: *gcEvery, grace: *grace, ttl: *ttl}
@@ -78,12 +78,12 @@ func main() {
 	if *raftID != 0 {
 		cfg, err := replica(*raftID, *raftDir, *raftKey, *raftPeers, *raftKeys)
 		if err != nil {
-			log.Fatalf("vmnode: %v", err)
+			log.Fatalf("arknode: %v", err)
 		}
 		o.raft = &cfg
 	}
 	if err := run(o); err != nil {
-		log.Fatalf("vmnode: %v", err)
+		log.Fatalf("arknode: %v", err)
 	}
 }
 
@@ -138,7 +138,7 @@ func replica(id uint64, dir, keyFile, peers, keys string) (meta.Config, error) {
 }
 
 func run(o opts) error {
-	token := os.Getenv("VAULTMESH_TOKEN")
+	token := os.Getenv("ARK_TOKEN")
 	st, err := node.Open(o.dir)
 	if err != nil {
 		return err
@@ -189,7 +189,7 @@ func run(o opts) error {
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
 	s := st.Stats()
-	log.Printf("vmnode: serving %s on %s: %d chunks, %d bytes", o.dir, o.listen, s.Chunks, s.Bytes)
+	log.Printf("arknode: serving %s on %s: %d chunks, %d bytes", o.dir, o.listen, s.Chunks, s.Bytes)
 	select {
 	case err := <-errc:
 		return err

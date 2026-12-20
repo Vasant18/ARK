@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 // The collection protocol, run against uploads that deduplicate, from a
@@ -57,7 +57,7 @@ func TestCollectionNeverLosesACommittedChunk(t *testing.T) {
 }
 
 func simSeeds(t *testing.T, def int) []uint64 {
-	if s := os.Getenv("VAULTMESH_SEED"); s != "" {
+	if s := os.Getenv("ARK_SEED"); s != "" {
 		n, err := strconv.ParseUint(s, 10, 64)
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +65,7 @@ func simSeeds(t *testing.T, def int) []uint64 {
 		return []uint64{n}
 	}
 	n := def
-	if s := os.Getenv("VAULTMESH_SEEDS"); s != "" {
+	if s := os.Getenv("ARK_SEEDS"); s != "" {
 		n, _ = strconv.Atoi(s)
 	}
 	var out []uint64
@@ -175,7 +175,7 @@ func runGCSim(seed uint64, cfg simConfig) (res simResult, err error) {
 		if len(trace) > 40 {
 			trace = trace[len(trace)-40:]
 		}
-		panic(simFailure{fmt.Errorf("seed %d (VAULTMESH_SEED=%d), step %d: %s\nlast steps:\n%s", seed, seed, step, fmt.Sprintf(format, args...), strings.Join(trace, "\n"))})
+		panic(simFailure{fmt.Errorf("seed %d (ARK_SEED=%d), step %d: %s\nlast steps:\n%s", seed, seed, step, fmt.Sprintf(format, args...), strings.Join(trace, "\n"))})
 	}
 	apply := func(c Command) error {
 		c.At = at()

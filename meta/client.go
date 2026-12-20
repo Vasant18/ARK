@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/repair"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/repair"
 )
 
 // Client talks to the metadata replicas. It finds the leader by asking,

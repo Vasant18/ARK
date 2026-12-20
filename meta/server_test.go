@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/raft"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/raft"
 )
 
 const token = "a-cluster-token-for-tests"

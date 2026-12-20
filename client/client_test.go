@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/manifest"
-	"github.com/Vasant18/vaultmesh/node"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/manifest"
+	"github.com/Vasant18/ark/node"
 )
 
 const token = "a-cluster-token-for-tests"

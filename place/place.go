@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 // Member is a storage node: a stable id, which placement hashes, and the

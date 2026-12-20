@@ -5,8 +5,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/repair"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/repair"
 )
 
 // Beat tells the leader every interval that storage node id is up, and how
@@ -26,10 +26,10 @@ func (c *Client) Beat(ctx context.Context, id string, st *node.Store, w *repair.
 		cancel()
 		switch {
 		case err != nil && !failing && ctx.Err() == nil:
-			log.Printf("vmnode: heartbeats are failing: %v", err)
+			log.Printf("arknode: heartbeats are failing: %v", err)
 			failing = true
 		case err == nil && failing:
-			log.Printf("vmnode: heartbeats are getting through again")
+			log.Printf("arknode: heartbeats are getting through again")
 			failing = false
 		}
 		if err == nil {

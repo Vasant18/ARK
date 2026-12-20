@@ -14,8 +14,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/place"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/place"
 )
 
 // Kind is what a task asks.

@@ -20,7 +20,8 @@ const (
 
 // gear is a fixed table of random words, from splitmix64. Changing it
 // changes every boundary, and with them every chunk already stored, so it
-// must never change.
+// must never change, not even its seed, which spells the project's first
+// name.
 var gear = func() (g [256]uint64) {
 	x := uint64(0x5661756c744d7368)
 	for i := range g {

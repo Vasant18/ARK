@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/node"
+	"github.com/Vasant18/ark/node"
 )
 
 func quickDetection(c *Config) {

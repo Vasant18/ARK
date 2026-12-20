@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/node"
-	"github.com/Vasant18/vaultmesh/place"
-	"github.com/Vasant18/vaultmesh/raft"
-	"github.com/Vasant18/vaultmesh/repair"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/node"
+	"github.com/Vasant18/ark/place"
+	"github.com/Vasant18/ark/raft"
+	"github.com/Vasant18/ark/repair"
 )
 
 // The leader keeps every chunk on its R nodes. It lists a node's chunks
@@ -245,7 +245,7 @@ func (s *Server) listInto(term uint64, m Member) {
 	}()
 	l, err := s.list(ctx, m.ID, m.URL)
 	if err != nil && ctx.Err() == nil {
-		log.Printf("vaultmesh: repair: listing %s: %v", m.ID, err)
+		log.Printf("ark: repair: listing %s: %v", m.ID, err)
 	}
 	s.rep.mu.Lock()
 	defer s.rep.mu.Unlock()

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 const token = "a-cluster-token-for-tests"

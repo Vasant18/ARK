@@ -1,13 +1,13 @@
-// vm backs up files to VaultMesh and restores them.
+// ark backs up files to Ark and restores them.
 //
-//	export VAULTMESH_META=http://10.0.0.1:7600,http://10.0.0.2:7600,http://10.0.0.3:7600
-//	export VAULTMESH_TOKEN=...
-//	vm member add n1 http://10.0.0.1:7600
-//	vm put -set laptop ~/project   # prints the backup's id, and records it
-//	vm backups laptop
-//	vm get ID /tmp/restored         # restores into a new directory
-//	vm members                      # the nodes, and how the leader sees them
-//	vm repair                       # whether every chunk is on its R nodes
+//	export ARK_META=http://10.0.0.1:7600,http://10.0.0.2:7600,http://10.0.0.3:7600
+//	export ARK_TOKEN=...
+//	ark member add n1 http://10.0.0.1:7600
+//	ark put -set laptop ~/project   # prints the backup's id, and records it
+//	ark backups laptop
+//	ark get ID /tmp/restored         # restores into a new directory
+//	ark members                      # the nodes, and how the leader sees them
+//	ark repair                       # whether every chunk is on its R nodes
 package main
 
 import (
@@ -24,14 +24,14 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/client"
-	"github.com/Vasant18/vaultmesh/manifest"
-	"github.com/Vasant18/vaultmesh/meta"
-	"github.com/Vasant18/vaultmesh/place"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/manifest"
+	"github.com/Vasant18/ark/meta"
+	"github.com/Vasant18/ark/place"
 )
 
-const usage = `usage: vm [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-writes W] <command>
+const usage = `usage: ark [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-writes W] <command>
 
   put [-set NAME] PATH   back up a file or directory; prints the backup's id,
                          and records it in the catalog if there is metadata
@@ -50,10 +50,10 @@ const usage = `usage: vm [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-wri
   gc                     how far collection has got
   status                 every node's counts and last scrub
 
-With metadata (-meta or VAULTMESH_META: the metadata replicas), the storage
+With metadata (-meta or ARK_META: the metadata replicas), the storage
 nodes come from it: dead ones are left out, and suspect ones are read from
-but not written to. Without it, they come from -nodes or VAULTMESH_NODES.
-The token comes from VAULTMESH_TOKEN. Each chunk is kept on R nodes (3, or
+but not written to. Without it, they come from -nodes or ARK_NODES.
+The token comes from ARK_TOKEN. Each chunk is kept on R nodes (3, or
 all if fewer), and a write needs W of them (2, or R if less).
 `
 
@@ -66,8 +66,8 @@ type env struct {
 }
 
 func main() {
-	metaURLs := flag.String("meta", os.Getenv("VAULTMESH_META"), "the metadata replicas, as url,...")
-	nodes := flag.String("nodes", os.Getenv("VAULTMESH_NODES"), "the storage nodes, as id=url,..., when there is no metadata")
+	metaURLs := flag.String("meta", os.Getenv("ARK_META"), "the metadata replicas, as url,...")
+	nodes := flag.String("nodes", os.Getenv("ARK_NODES"), "the storage nodes, as id=url,..., when there is no metadata")
 	r := flag.Int("replicas", 3, "copies of each chunk")
 	w := flag.Int("writes", 2, "copies a write needs")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
@@ -76,14 +76,14 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	e := &env{token: os.Getenv("VAULTMESH_TOKEN"), nodes: *nodes, r: *r, w: *w}
+	e := &env{token: os.Getenv("ARK_TOKEN"), nodes: *nodes, r: *r, w: *w}
 	if *metaURLs != "" {
 		e.meta = meta.NewClient(strings.Split(*metaURLs, ","), e.token)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
 	defer cancel()
 	if err := e.run(ctx, flag.Arg(0), flag.Args()[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, clean("vm: "+err.Error()))
+		fmt.Fprintln(os.Stderr, clean("ark: "+err.Error()))
 		os.Exit(1)
 	}
 }
@@ -124,7 +124,7 @@ func (e *env) chunks(ctx context.Context) (*client.Cluster, error) {
 			ms = append(ms, place.Member{ID: m.ID, URL: m.URL})
 		}
 		if len(ms) == 0 {
-			return nil, fmt.Errorf("the metadata lists no live storage node: add some with vm member add")
+			return nil, fmt.Errorf("the metadata lists no live storage node: add some with ark member add")
 		}
 	} else {
 		var err error
@@ -143,7 +143,7 @@ func (e *env) chunks(ctx context.Context) (*client.Cluster, error) {
 
 func (e *env) needMeta(cmd string) error {
 	if e.meta == nil {
-		return fmt.Errorf("%s needs the metadata: set -meta or VAULTMESH_META", cmd)
+		return fmt.Errorf("%s needs the metadata: set -meta or ARK_META", cmd)
 	}
 	return nil
 }

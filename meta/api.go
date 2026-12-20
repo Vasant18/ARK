@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
-	"github.com/Vasant18/vaultmesh/raft"
+	"github.com/Vasant18/ark/chunk"
+	"github.com/Vasant18/ark/raft"
 )
 
 // Handler serves the replica's HTTP API, behind the cluster token. Raft's
@@ -55,7 +55,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/meta/status", s.statusOut)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r, s.cfg.Token) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="vaultmesh"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="ark"`)
 			reply(w, http.StatusUnauthorized, map[string]string{"error": "a cluster token is needed"})
 			return
 		}

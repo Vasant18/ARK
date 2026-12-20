@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/vaultmesh/chunk"
+	"github.com/Vasant18/ark/chunk"
 )
 
 // st is a state with a set locked for a week and one backup in it,
