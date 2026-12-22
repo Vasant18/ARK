@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -493,4 +494,29 @@ func TestBatchesFitWhatAPeerTakes(t *testing.T) {
 	if bs := pack([]raft.Message{ms[0], huge, ms[1]}, 64<<10); len(bs) != 1 {
 		t.Fatalf("a message over the limit: %d bodies", len(bs))
 	}
+}
+
+// Proposals that arrive together share a write of the log: sixty-four at once
+// cost far fewer than sixty-four writes on the leader, and every one still
+// commits.
+func TestConcurrentProposalsShareLogWrites(t *testing.T) {
+	c := newMetaCluster(t, 3, 0)
+	l := c.leader()
+	cl := c.client()
+	before := l.srv.Load().saves.Load()
+	var wg sync.WaitGroup
+	errs := make(chan error, 64)
+	for i := range 64 {
+		wg.Go(func() { errs <- record(t, cl, backup("s", i)) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		must(t, err)
+	}
+	saves := l.srv.Load().saves.Load() - before
+	if saves >= 64 {
+		t.Errorf("128 proposals took %d writes of the leader's log", saves)
+	}
+	t.Logf("128 proposals, %d writes of the leader's log", saves)
 }

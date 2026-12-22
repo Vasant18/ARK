@@ -89,6 +89,7 @@ type Server struct {
 	stop   chan struct{}
 	done   chan struct{}
 	peers  map[uint64]*sender
+	saves  atomic.Uint64 // writes of the log, for the tests
 	broken atomic.Pointer[error]
 	det    *detector
 	rep    *repairer
@@ -252,6 +253,10 @@ func (s *Server) run() {
 		case f := <-s.ops:
 			f()
 		}
+		// Whatever else is waiting is handled before the log is written, so a
+		// burst of proposals or messages costs one write and one fsync, and goes
+		// out as one batch, instead of one each.
+		s.drain()
 		if err := s.ready(); err != nil {
 			// The log could not be written: going on would promise what a
 			// crash could take back.
@@ -262,6 +267,24 @@ func (s *Server) run() {
 		s.mu.Lock()
 		s.status = s.node.Status()
 		s.mu.Unlock()
+	}
+}
+
+// maxDrain bounds how much is taken in before the log is written, so a flood
+// cannot keep ticks, and the replies that wait on the write, from running.
+const maxDrain = 256
+
+// drain handles the messages and operations that are already waiting.
+func (s *Server) drain() {
+	for range maxDrain {
+		select {
+		case m := <-s.in:
+			s.node.Step(m)
+		case f := <-s.ops:
+			f()
+		default:
+			return
+		}
 	}
 }
 
@@ -281,6 +304,7 @@ func (s *Server) ready() error {
 		if err := s.wal.Save(rd); err != nil {
 			return err
 		}
+		s.saves.Add(1)
 		s.send(rd.Messages)
 		if rd.Restore {
 			st, err := Restore(rd.Snapshot.Data)
