@@ -222,10 +222,26 @@ func Open(ctx context.Context, cs Chunks, id chunk.Hash) (manifest.Manifest, err
 // is checked as it is read and every file's size as it is written; nothing
 // is written outside dest.
 func Get(ctx context.Context, cs Chunks, id chunk.Hash, dest string) error {
+	return GetWith(ctx, cs, id, dest, DefaultPrefetch)
+}
+
+// GetWith is Get that keeps prefetch chunks in flight ahead of the one being
+// written (1 reads them one at a time).
+func GetWith(ctx context.Context, cs Chunks, id chunk.Hash, dest string, prefetch int) error {
 	m, err := Open(ctx, cs, id)
 	if err != nil {
 		return err
 	}
+	// Every file's chunks, in the order they will be written, are read ahead
+	// through one queue, so a tree of small files is overlapped too.
+	var all []chunk.Hash
+	for _, e := range m.Entries {
+		if e.Kind == manifest.File {
+			all = append(all, e.Chunks...)
+		}
+	}
+	pf := newPrefetcher(ctx, cs, all, prefetch)
+	defer pf.stop()
 	if err := os.Mkdir(dest, 0o700); err != nil {
 		return err
 	}
@@ -248,7 +264,7 @@ func Get(ctx context.Context, cs Chunks, id chunk.Hash, dest string) error {
 				return err
 			}
 		}
-		if err := restoreFile(ctx, cs, root, e); err != nil {
+		if err := restoreFile(root, e, pf.next); err != nil {
 			return fmt.Errorf("%s: %w", e.Path, err)
 		}
 	}
@@ -263,14 +279,14 @@ func Get(ctx context.Context, cs Chunks, id chunk.Hash, dest string) error {
 	return nil
 }
 
-func restoreFile(ctx context.Context, cs Chunks, root *os.Root, e manifest.Entry) error {
+func restoreFile(root *os.Root, e manifest.Entry, next func() ([]byte, error)) error {
 	f, err := root.OpenFile(e.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	var n int64
 	for _, h := range e.Chunks {
-		c, err := cs.Get(ctx, h)
+		c, err := next()
 		if err != nil {
 			f.Close()
 			return fmt.Errorf("chunk %s: %w", h, err)

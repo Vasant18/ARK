@@ -36,7 +36,9 @@ const usage = `usage: ark [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-wr
   put [-set NAME] PATH   back up a file or directory; prints the backup's id,
                          and records it in the catalog if there is metadata
   ls ID                  list a backup's files
-  get ID DEST            restore a backup into DEST, which must not exist
+  get [-prefetch N] ID DEST
+                         restore a backup into DEST, which must not exist;
+                         N chunks are read ahead (8)
   backups [SET]          the catalog, or one set of it
   members                the storage nodes, and how the leader sees them
   member add ID URL      add a storage node
@@ -363,15 +365,21 @@ func run(ctx context.Context, n *client.Cluster, cmd string, args []string) erro
 			}
 			fmt.Println(clean(fmt.Sprintf("%-4s %04o %12s  %s", e.Kind, e.Mode, size, e.Path)))
 		}
-	case cmd == "get" && len(args) == 2:
-		id, err := chunk.ParseHash(args[0])
+	case cmd == "get":
+		fs := flag.NewFlagSet("get", flag.ExitOnError)
+		prefetch := fs.Int("prefetch", client.DefaultPrefetch, "chunks read ahead of the one being written (1: one at a time)")
+		fs.Parse(args)
+		if fs.NArg() != 2 || *prefetch < 1 || *prefetch > 256 {
+			return fmt.Errorf("usage: ark get [-prefetch 1..256] ID DEST")
+		}
+		id, err := chunk.ParseHash(fs.Arg(0))
 		if err != nil {
 			return err
 		}
-		if err := client.Get(ctx, n, id, args[1]); err != nil {
+		if err := client.GetWith(ctx, n, id, fs.Arg(1), *prefetch); err != nil {
 			return err
 		}
-		fmt.Println("restored into", args[1])
+		fmt.Println("restored into", fs.Arg(1))
 	case cmd == "status" && len(args) == 0:
 		out, _ := json.MarshalIndent(n.Status(ctx), "", "  ")
 		fmt.Println(string(out)) // JSON escapes control characters
