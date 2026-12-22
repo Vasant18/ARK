@@ -46,6 +46,9 @@ type Store struct {
 
 	chunks, bytes, quarantined atomic.Int64
 	changes                    atomic.Uint64
+
+	jmu     sync.Mutex
+	journal [journalSize]Change
 }
 
 // Gen names what a store holds: it changes whenever a chunk arrives, is
@@ -167,7 +170,7 @@ func (s *Store) Put(h chunk.Hash, r io.Reader) (bool, error) {
 	// must never look exact across a change on disk.
 	s.chunks.Add(1)
 	s.bytes.Add(n)
-	s.changes.Add(1)
+	s.changed(h, true)
 	if err := syncDir(filepath.Dir(dest)); err != nil {
 		return false, err
 	}
@@ -215,7 +218,7 @@ func (s *Store) quarantine(h chunk.Hash, why string) {
 	s.chunks.Add(-1)
 	s.bytes.Add(-info.Size())
 	s.quarantined.Add(1)
-	s.changes.Add(1)
+	s.changed(h, false)
 	log.Printf("ark: quarantined chunk %s: %s", h, why)
 }
 
@@ -253,7 +256,7 @@ func (s *Store) drop(h chunk.Hash, before time.Time) error {
 	}
 	s.chunks.Add(-1)
 	s.bytes.Add(-info.Size())
-	s.changes.Add(1)
+	s.changed(h, false)
 	return syncDir(filepath.Dir(p))
 }
 

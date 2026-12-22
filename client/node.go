@@ -156,6 +156,25 @@ func (n *Node) List(ctx context.Context, after string, limit int) (node.Inventor
 	return inv, err
 }
 
+// Changes asks what happened to the node's store since gen. A node that does not
+// know how (an older one has no such route) answers as if it could not tell: Full.
+func (n *Node) Changes(ctx context.Context, since node.Gen) (node.Changes, error) {
+	var c node.Changes
+	resp, err := n.do(ctx, http.MethodGet, fmt.Sprintf("/v1/changes?epoch=%d&since=%d", since.Epoch, since.N), nil)
+	if err != nil {
+		return c, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return node.Changes{Full: true}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return c, n.failure(resp)
+	}
+	err = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&c)
+	return c, err
+}
+
 // Status is the node's counts and its last scrub.
 func (n *Node) Status(ctx context.Context) (node.Status, error) {
 	var s node.Status

@@ -67,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/chunks/{hash}", s.get)
 	mux.HandleFunc("HEAD /v1/chunks/{hash}", s.head)
 	mux.HandleFunc("GET /v1/chunks", s.list)
+	mux.HandleFunc("GET /v1/changes", s.changes)
 	mux.HandleFunc("GET /v1/status", s.status)
 	return s.auth(mux)
 }
@@ -207,6 +208,19 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		inv.Next = hs[len(hs)-1].String()
 	}
 	reply(w, http.StatusOK, inv)
+}
+
+// changes answers GET /v1/changes?epoch=E&since=N: what happened to the
+// store after gen {E, N}, or that it cannot be told and the caller must list.
+func (s *Server) changes(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	epoch, err1 := strconv.ParseUint(q.Get("epoch"), 10, 64)
+	since, err2 := strconv.ParseUint(q.Get("since"), 10, 64)
+	if err1 != nil || err2 != nil {
+		fail(w, http.StatusBadRequest, "epoch and since are the numbers of a gen")
+		return
+	}
+	reply(w, http.StatusOK, s.st.Changes(Gen{Epoch: epoch, N: since}))
 }
 
 // Status is what GET /v1/status says.
