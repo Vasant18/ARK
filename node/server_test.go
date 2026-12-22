@@ -101,6 +101,54 @@ func TestTheAPIRefusesWhatItShould(t *testing.T) {
 	}
 }
 
+// A put-only token stores chunks and asks whether they are held: it reads, lists
+// and learns nothing else, and the cluster token still does everything.
+func TestAPutOnlyTokenOnlyPuts(t *testing.T) {
+	st := open(t, t.TempDir())
+	srv, err := NewServer(st, token)
+	must(t, err)
+	const writer = "a-put-only-token-for-tests"
+	must(t, srv.AllowPuts(writer))
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	data := []byte("a chunk an agent sends")
+	path := "/v1/chunks/" + chunk.Sum(data).String()
+	if code, _ := do(t, ts, writer, "HEAD", path, nil); code != http.StatusNotFound {
+		t.Errorf("head before: %d", code)
+	}
+	if code, _ := do(t, ts, writer, "PUT", path, data); code != http.StatusCreated {
+		t.Errorf("put: %d", code)
+	}
+	if code, _ := do(t, ts, writer, "HEAD", path, nil); code != http.StatusOK {
+		t.Errorf("head after: %d", code)
+	}
+	for what, c := range map[string]struct{ method, path string }{
+		"a read":           {"GET", path},
+		"the inventory":    {"GET", "/v1/chunks"},
+		"the changes":      {"GET", "/v1/changes"},
+		"the status":       {"GET", "/v1/status"},
+		"a path below":     {"PUT", path + "/x"},
+		"a delete":         {"DELETE", path},
+		"a head of a list": {"HEAD", "/v1/chunks"},
+	} {
+		if code, _ := do(t, ts, writer, c.method, c.path, data); code != http.StatusForbidden {
+			t.Errorf("%s with a put-only token: %d", what, code)
+		}
+	}
+	if code, b := do(t, ts, token, "GET", path, nil); code != http.StatusOK || !bytes.Equal(b, data) {
+		t.Errorf("the cluster token reading: %d", code)
+	}
+	if code, _ := do(t, ts, "a-put-only-token-for-test!", "PUT", path, data); code != http.StatusUnauthorized {
+		t.Errorf("a token like the put-only one: %d", code)
+	}
+	if err := srv.AllowPuts("short"); err == nil {
+		t.Error("a short put-only token")
+	}
+	if err := srv.AllowPuts(token); err == nil {
+		t.Error("the cluster token as a put-only one")
+	}
+}
+
 func TestATokenMustBeLongEnough(t *testing.T) {
 	if _, err := NewServer(open(t, t.TempDir()), "short"); err == nil {
 		t.Fatal("took a short token")

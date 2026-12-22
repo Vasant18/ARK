@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +30,10 @@ const IDHeader = "Ark-Node"
 //	GET  /v1/chunks          the inventory, in order: ?after=&limit=
 //	GET  /v1/status          counts, the store's gen, and the last scrub
 //
-// Every call needs the cluster token. No call deletes a chunk.
+// Every call needs the cluster token, but for PUT and HEAD of a chunk, which a
+// put-only token (AllowPuts) may make too: a writer that can add chunks and ask
+// whether they are there, and read, list and learn nothing else. No call deletes
+// a chunk.
 type Server struct {
 	// ID is the node's id among the storage nodes, if it has one. Its
 	// status says it, so whoever reaches the node by an address can tell
@@ -37,6 +41,7 @@ type Server struct {
 	ID    string
 	st    *Store
 	token []byte
+	puts  [][]byte
 	// reads holds a slot for each chunk being read into memory.
 	reads chan struct{}
 
@@ -60,6 +65,22 @@ func NewServer(st *Store, token string) (*Server, error) {
 	return &Server{st: st, token: []byte(token), reads: make(chan struct{}, 64)}, nil
 }
 
+// AllowPuts lets holders of each token store chunks and ask whether a chunk is
+// held, and nothing else. Each must be as long as a cluster token, and not the
+// cluster token itself.
+func (s *Server) AllowPuts(tokens ...string) error {
+	for _, t := range tokens {
+		if len(t) < MinToken {
+			return errors.New("a put-only token must be at least 16 characters")
+		}
+		if subtle.ConstantTimeCompare([]byte(t), s.token) == 1 {
+			return errors.New("a put-only token may not be the cluster token")
+		}
+		s.puts = append(s.puts, []byte(t))
+	}
+	return nil
+}
+
 // Handler is the node's HTTP API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -79,13 +100,40 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		}
 		const prefix = "Bearer "
 		got := r.Header.Get("Authorization")
-		if len(got) < len(prefix) || got[:len(prefix)] != prefix || subtle.ConstantTimeCompare([]byte(got[len(prefix):]), s.token) != 1 {
+		if len(got) < len(prefix) || got[:len(prefix)] != prefix {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ark"`)
 			fail(w, http.StatusUnauthorized, "a cluster token is needed")
 			return
 		}
+		token := []byte(got[len(prefix):])
+		if subtle.ConstantTimeCompare(token, s.token) == 1 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		putOnly := false
+		for _, t := range s.puts {
+			if subtle.ConstantTimeCompare(token, t) == 1 {
+				putOnly = true
+			}
+		}
+		if !putOnly {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="ark"`)
+			fail(w, http.StatusUnauthorized, "a cluster token is needed")
+			return
+		}
+		if (r.Method != http.MethodPut && r.Method != http.MethodHead) || !chunkPath(r.URL.Path) {
+			fail(w, http.StatusForbidden, "a put-only token may store chunks and ask whether they are held, nothing else")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// chunkPath reports whether p is /v1/chunks/{hash}, the one path a put-only token
+// may use.
+func chunkPath(p string) bool {
+	rest, ok := strings.CutPrefix(p, "/v1/chunks/")
+	return ok && rest != "" && !strings.Contains(rest, "/")
 }
 
 func fail(w http.ResponseWriter, status int, msg string) {

@@ -13,7 +13,9 @@
 //	  -raft-peers 1=URL1,2=URL2,3=URL3 -raft-keys 1=HEX1,2=HEX2,3=HEX3
 //
 // The cluster token comes from the environment, not a flag, so it does not
-// show in the process list.
+// show in the process list. So do put-only tokens (ARK_PUT_TOKENS, as a,b,...):
+// a writer holding one can store chunks and ask whether they are held, and
+// nothing else.
 package main
 
 import (
@@ -157,6 +159,11 @@ func run(o opts) error {
 	srv, err := node.NewServer(st, token)
 	if err != nil {
 		return err
+	}
+	if puts := os.Getenv("ARK_PUT_TOKENS"); puts != "" {
+		if err := srv.AllowPuts(strings.Split(puts, ",")...); err != nil {
+			return err
+		}
 	}
 	srv.ID = o.id
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

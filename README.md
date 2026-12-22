@@ -479,6 +479,11 @@ The metadata rests on Raft, implemented here.
   all refused. Links, sockets and devices are skipped on backup and listed.
 - **Every call needs the cluster token**, compared in constant time. The
   token comes from the environment, so it stays out of the process list.
+- **Put-only tokens** (`ARK_PUT_TOKENS`) let a writer store chunks and ask
+  whether one is held: `PUT` and `HEAD` of `/v1/chunks/{hash}`, nothing else.
+  A host whose backups something else commits (Haven's agents, whose control
+  plane commits for them) gets one instead of the cluster token: it can add
+  data, and it cannot read a chunk, list a node, or reach the metadata.
 
 ## The ops assistant (`opsmcp/`, `ark mcp`)
 
