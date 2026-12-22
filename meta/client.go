@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,8 +30,23 @@ type Client struct {
 	token string
 	http  *http.Client
 
+	nodeKey ed25519.PrivateKey // signs a storage node's heartbeats, if it has one
+
 	mu     sync.Mutex
 	leader string
+}
+
+// signKey carries the function that signs one request's body through the call.
+type signKey struct{}
+
+// SignWith makes the client sign heartbeats with a storage node's private key.
+func (c *Client) SignWith(key ed25519.PrivateKey) { c.nodeKey = key }
+
+// WithKey is a client for the same replicas that signs heartbeats with key.
+func (c *Client) WithKey(key ed25519.PrivateKey) *Client {
+	n := NewClient(c.urls, c.token)
+	n.nodeKey = key
+	return n
 }
 
 // NewClient reaches the replicas at urls with the cluster token.
@@ -134,6 +150,9 @@ func (c *Client) once(ctx context.Context, method, u string, body []byte, out an
 		return 0, "", "", "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	if sign, ok := ctx.Value(signKey{}).(func([]byte) string); ok {
+		req.Header.Set(nodeHeader, sign(body))
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -170,7 +189,14 @@ func printable(s string) string {
 
 // AddMember adds a storage node.
 func (c *Client) AddMember(ctx context.Context, id, nodeURL string) error {
-	return c.call(ctx, http.MethodPost, "/v1/meta/members", Member{ID: id, URL: nodeURL}, nil)
+	return c.AddMemberWithKey(ctx, id, nodeURL, "")
+}
+
+// AddMemberWithKey adds a storage node with its public key (hex), so that its
+// heartbeats must be signed. Giving an existing member without a key its key is
+// allowed, once.
+func (c *Client) AddMemberWithKey(ctx context.Context, id, nodeURL, key string) error {
+	return c.call(ctx, http.MethodPost, "/v1/meta/members", Member{ID: id, URL: nodeURL, Key: key}, nil)
 }
 
 // Members lists the storage nodes, as the leader has them now.
@@ -271,6 +297,10 @@ func (c *Client) Backups(ctx context.Context, set string) ([]Backup, error) {
 // Heartbeat tells the leader a storage node is up, and how it is, and
 // returns the node's repair tasks.
 func (c *Client) Heartbeat(ctx context.Context, hb Heartbeat) ([]repair.Task, error) {
+	if c.nodeKey != nil {
+		key := c.nodeKey
+		ctx = context.WithValue(ctx, signKey{}, func(body []byte) string { return signBeat(key, hb.ID, time.Now(), body) })
+	}
 	var out Beaten
 	err := c.call(ctx, http.MethodPost, "/v1/meta/heartbeat", hb, &out)
 	return out.Tasks, err

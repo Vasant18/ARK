@@ -36,6 +36,9 @@ type Member struct {
 	URL    string    `json:"url"`
 	Health Health    `json:"health"`
 	Since  time.Time `json:"since"` // when it last changed health
+	// Key is the node's public key, in hex. A member with one is believed only
+	// when its heartbeats are signed; it is set once and never changes.
+	Key string `json:"key,omitempty"`
 }
 
 // Backup is one backup in the catalog: its manifest, in a named set, and
@@ -257,9 +260,17 @@ func (s *State) addMember(c Command) error {
 	if m == nil || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil || !validURL(m.URL) {
 		return fmt.Errorf("%w: a member needs an id of lowercase letters, digits and dashes, and an http URL of up to %d bytes", ErrRefused, MaxURL)
 	}
+	if m.Key != "" && !validKey(m.Key) {
+		return fmt.Errorf("%w: a member's key is a public key in hex", ErrRefused)
+	}
 	if old, ok := s.Members[m.ID]; ok {
-		if old.URL != m.URL {
+		switch {
+		case old.URL != m.URL:
 			return fmt.Errorf("%w: member %s is at %s already", ErrRefused, m.ID, old.URL)
+		case m.Key != "" && old.Key != "" && old.Key != m.Key:
+			return fmt.Errorf("%w: member %s has a key already, and it does not change", ErrRefused, m.ID)
+		case m.Key != "" && old.Key == "":
+			old.Key = m.Key
 		}
 		return nil
 	}
@@ -268,7 +279,7 @@ func (s *State) addMember(c Command) error {
 			return fmt.Errorf("%w: member %s is at that address already", ErrRefused, other.ID)
 		}
 	}
-	nm := &Member{ID: m.ID, URL: m.URL, Health: Alive, Since: c.At}
+	nm := &Member{ID: m.ID, URL: m.URL, Health: Alive, Since: c.At, Key: m.Key}
 	n := memberBytes(nm)
 	if len(s.Members) >= MaxMembers || s.bytes+n > maxStateBytes {
 		return fmt.Errorf("%w: the cluster has as many members as it can hold", ErrRefused)
@@ -535,7 +546,8 @@ var longestTime = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 // depends only on the id and URL, which never change: Apply and Restore
 // count alike.
 func memberBytes(m *Member) int64 {
-	c := Member{ID: m.ID, URL: m.URL, Health: Suspect, Since: longestTime}
+	// With a key, at its length: giving a member its key later changes nothing.
+	c := Member{ID: m.ID, URL: m.URL, Health: Suspect, Since: longestTime, Key: strings.Repeat("0", keyHexLength)}
 	b, _ := json.Marshal(&c)
 	k, _ := json.Marshal(m.ID)
 	return int64(len(b) + len(k) + 2)
@@ -650,7 +662,7 @@ func Restore(data []byte) (*State, error) {
 	addresses := map[string]bool{}
 	for id, m := range s.Members {
 		if m == nil || m.ID != id || place.Check([]place.Member{{ID: m.ID, URL: m.URL}}) != nil || !validURL(m.URL) ||
-			(m.Health != Alive && m.Health != Suspect && m.Health != Dead) || addresses[address(m.URL)] {
+			(m.Health != Alive && m.Health != Suspect && m.Health != Dead) || addresses[address(m.URL)] || (m.Key != "" && !validKey(m.Key)) {
 			return nil, bad("a bad member %q", id)
 		}
 		addresses[address(m.URL)] = true

@@ -1,9 +1,11 @@
 package meta
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -26,6 +28,7 @@ type detector struct {
 	since time.Time
 	seen  map[string]time.Time
 	stats map[string]node.Stats
+	beats map[string]int64 // the latest signed heartbeat accepted from each node, as nanoseconds
 }
 
 // Heartbeat is what a storage node sends the leader every second: how its
@@ -44,6 +47,8 @@ type Beaten struct {
 // Seen is the leader's view of one storage node.
 type Seen struct {
 	Member
+	// Signed says the member has a key, so its heartbeats are believed only when signed.
+	Signed    bool        `json:"signed"`
 	SilentFor string      `json:"silent_for,omitempty"`
 	Stats     *node.Stats `json:"stats,omitempty"`
 }
@@ -51,6 +56,22 @@ type Seen struct {
 // errNotMember refuses a heartbeat from a node nobody added: a node
 // joins only when an operator adds it.
 var errNotMember = errors.New("not a member: add it first")
+
+// fresh says whether a signed heartbeat is later than any accepted from the node
+// before, and notes it. It outlives terms, so a heartbeat captured under one
+// leader is not played to the next while this process runs.
+func (d *detector) fresh(id string, nanos int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.beats == nil {
+		d.beats = map[string]int64{}
+	}
+	if nanos <= d.beats[id] {
+		return false
+	}
+	d.beats[id] = nanos
+	return true
+}
 
 // heard notes a heartbeat in the current term.
 func (d *detector) heard(term uint64, hb Heartbeat, now time.Time) {
@@ -129,8 +150,12 @@ func (s *Server) detect() {
 }
 
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<10))
 	var hb Heartbeat
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&hb); err != nil {
+	if err == nil {
+		err = json.NewDecoder(bytes.NewReader(body)).Decode(&hb)
+	}
+	if err != nil {
 		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -156,6 +181,17 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
+	if m.Key != "" {
+		pub, _ := ParsePublicKey(m.Key)
+		at, err := checkBeat(r.Header.Get(nodeHeader), pub, hb.ID, now, body)
+		if err == nil && !s.det.fresh(hb.ID, at) {
+			err = errors.New("a heartbeat no later than the last one: replayed")
+		}
+		if err != nil {
+			reply(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	s.det.heard(st.Term, hb, now)
 	s.rep.heard(st.Term, hb)
 	if m.Health != Alive {
@@ -189,7 +225,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	out := []Seen{}
 	for _, m := range members {
-		v := Seen{Member: m, SilentFor: now.Sub(s.det.lastHeard(st.Term, m.ID, now)).Round(time.Millisecond).String()}
+		v := Seen{Member: m, Signed: m.Key != "", SilentFor: now.Sub(s.det.lastHeard(st.Term, m.ID, now)).Round(time.Millisecond).String()}
 		s.det.mu.Lock()
 		if stats, ok := s.det.stats[m.ID]; ok {
 			v.Stats = &stats

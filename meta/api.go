@@ -169,7 +169,7 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := timeout(r)
 	defer cancel()
-	if err := s.Propose(ctx, Command{Op: OpAddMember, At: time.Now().UTC(), Member: &Member{ID: m.ID, URL: m.URL}}); err != nil {
+	if err := s.Propose(ctx, Command{Op: OpAddMember, At: time.Now().UTC(), Member: &Member{ID: m.ID, URL: m.URL, Key: m.Key}}); err != nil {
 		s.fail(w, err)
 		return
 	}
