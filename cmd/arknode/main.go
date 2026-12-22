@@ -54,7 +54,8 @@ func main() {
 	grace := flag.Duration("gc-grace", 24*time.Hour, "how long a chunk stays condemned before it is swept")
 	ttl := flag.Duration("session-ttl", 24*time.Hour, "how long an upload may take")
 	replicas := flag.Int("replicas", 3, "copies of each chunk the metadata leader keeps, as clients write them")
-	gen := flag.String("gen-raft-key", "", "write a new replica key to this file, print its public key, and exit")
+	nodeKey := flag.String("node-key", "", "this node's private key: its heartbeats are signed with it (make one with -gen-raft-key, give the public key to ark member add)")
+	gen := flag.String("gen-raft-key", "", "write a new key (a replica's or a node's) to this file, print its public key, and exit")
 	flag.Parse()
 	if *gen != "" {
 		priv, _, err := meta.NewRaftKey()
@@ -75,6 +76,13 @@ func main() {
 	if *metaURLs != "" {
 		o.meta = strings.Split(*metaURLs, ",")
 	}
+	if *nodeKey != "" {
+		k, err := meta.ReadRaftKey(*nodeKey)
+		if err != nil {
+			log.Fatalf("arknode: -node-key: %v", err)
+		}
+		o.key = k
+	}
 	if *raftID != 0 {
 		cfg, err := replica(*raftID, *raftDir, *raftKey, *raftPeers, *raftKeys)
 		if err != nil {
@@ -93,6 +101,7 @@ type opts struct {
 	rate          int64
 	id            string
 	meta          []string
+	key           ed25519.PrivateKey // signs heartbeats, when there is one
 	raft          *meta.Config
 	suspect, dead time.Duration
 	replicas      int
@@ -175,7 +184,11 @@ func run(o opts) error {
 		}
 		w := repair.NewWorker(o.id, st, token)
 		go w.Run(ctx, 4)
-		go meta.NewClient(o.meta, token).Beat(ctx, o.id, st, w, time.Second)
+		mc := meta.NewClient(o.meta, token)
+		if o.key != nil {
+			mc.SignWith(o.key)
+		}
+		go mc.Beat(ctx, o.id, st, w, time.Second)
 	}
 	hs := &http.Server{
 		Addr:              o.listen,

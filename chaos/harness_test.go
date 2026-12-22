@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,6 +47,7 @@ func must(t *testing.T, err error) {
 type storage struct {
 	id  string
 	dir string
+	key ed25519.PrivateKey // signs the node's heartbeats
 	ts  *httptest.Server
 	h   atomic.Pointer[http.Handler]
 
@@ -154,8 +156,12 @@ func (c *cluster) add() *storage {
 	}))
 	c.t.Cleanup(func() { c.kill(s); s.ts.Close() })
 	c.nodes = append(c.nodes, s)
+	// Every node has a key, so the whole suite runs on signed heartbeats.
+	priv, pub, err := meta.NewRaftKey()
+	must(c.t, err)
+	s.key = priv
 	c.start(s)
-	must(c.t, c.meta.AddMember(c.ctx(), s.id, s.ts.URL))
+	must(c.t, c.meta.AddMemberWithKey(c.ctx(), s.id, s.ts.URL, hex.EncodeToString(pub)))
 	return s
 }
 
@@ -177,7 +183,7 @@ func (c *cluster) start(s *storage) {
 	s.st, s.stop = st, cancel
 	s.mu.Unlock()
 	s.wg.Go(func() { w.Run(ctx, 4) })
-	s.wg.Go(func() { c.meta.Beat(ctx, s.id, st, w, beat) })
+	s.wg.Go(func() { c.meta.WithKey(s.key).Beat(ctx, s.id, st, w, beat) })
 	s.wg.Go(func() { srv.Scrub(ctx, 300*time.Millisecond, 0) })
 	h := srv.Handler()
 	s.h.Store(&h)

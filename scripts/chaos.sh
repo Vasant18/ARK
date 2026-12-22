@@ -26,13 +26,16 @@ for i in 1 2 3; do
   peers+="${peers:+,}$i=$(url "$i")"; keys+="${keys:+,}$i=$pub"; meta+="${meta:+,}$(url "$i")"
 done
 export ARK_META=$meta
+# Every storage node has a key and signs its heartbeats.
+nodepub=()
+for i in 1 2 3 4 5; do nodepub[$i]=$("$work/bin/arknode" -gen-raft-key "$work/node$i.key"); done
 
 start() {
   local i=$1 extra=()
   if (( i <= 3 )); then
     extra=(-raft-id "$i" -raft-key "$work/raft$i.key" -raft-dir "$work/raft$i" -raft-peers "$peers" -raft-keys "$keys")
   fi
-  "$work/bin/arknode" -dir "$work/node$i" -listen "127.0.0.1:$(port "$i")" -id "n$i" -meta "$meta" \
+  "$work/bin/arknode" -dir "$work/node$i" -listen "127.0.0.1:$(port "$i")" -id "n$i" -meta "$meta" -node-key "$work/node$i.key" \
     -suspect-after 2s -dead-after 5s -scrub-every 2s -scrub-rate 0 ${extra[@]+"${extra[@]}"} 2>>"$work/node$i.log" &
   pids[$i]=$!
 }
@@ -53,7 +56,7 @@ copies() { # chunk files on all the nodes' disks, and distinct chunks
 
 for i in 1 2 3 4 5; do start "$i"; done
 for i in 1 2 3 4 5; do
-  for _ in $(seq 100); do "$work/bin/ark" member add "n$i" "$(url "$i")" >/dev/null 2>&1 && break; sleep 0.1; done
+  for _ in $(seq 100); do "$work/bin/ark" member add "n$i" "$(url "$i")" "${nodepub[$i]}" >/dev/null 2>&1 && break; sleep 0.1; done
 done
 for i in 1 2 3 4 5; do waitfor "n$i" alive 10; done
 first=$("$work/bin/ark" put -set first "$SRC" | tail -1)

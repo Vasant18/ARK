@@ -41,7 +41,9 @@ const usage = `usage: ark [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-wr
                          N chunks are read ahead (8)
   backups [SET]          the catalog, or one set of it
   members                the storage nodes, and how the leader sees them
-  member add ID URL      add a storage node
+  member add ID URL [KEY]
+                         add a storage node; with its public key (hex), only
+                         heartbeats signed by it count
   repair                 every chunk's copies, as the leader sees them
   forget SET ID          forget a backup once its lock has ended
   lock SET ID UNTIL      lock a backup longer: a time, or a duration (90d)
@@ -297,6 +299,9 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 		}
 		for _, m := range seen {
 			line := fmt.Sprintf("%-12s %-8s since %s  silent %-8s %s", m.ID, m.Health, m.Since.Local().Format(time.DateTime), m.SilentFor, m.URL)
+			if !m.Signed {
+				line += "  (unsigned heartbeats)"
+			}
 			if m.Stats != nil {
 				line += fmt.Sprintf("  %d chunks, %d bytes, %d quarantined", m.Stats.Chunks, m.Stats.Bytes, m.Stats.Quarantined)
 			}
@@ -330,11 +335,15 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 				n.ID, n.Health, n.Listed, fresh, n.Tasks, n.Done.Copied, n.Done.Dropped, n.Done.Failed)))
 		}
 		return nil
-	case cmd == "member" && len(args) == 3 && args[0] == "add":
+	case cmd == "member" && (len(args) == 3 || len(args) == 4) && args[0] == "add":
 		if err := e.needMeta(cmd); err != nil {
 			return err
 		}
-		if err := e.meta.AddMember(ctx, args[1], args[2]); err != nil {
+		key := ""
+		if len(args) == 4 {
+			key = args[3]
+		}
+		if err := e.meta.AddMemberWithKey(ctx, args[1], args[2], key); err != nil {
 			return err
 		}
 		fmt.Println(clean("added " + args[1]))
