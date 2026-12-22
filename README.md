@@ -21,7 +21,7 @@ architecture, the threat model and the plan.
 | Metadata on Raft; failure detection | done |
 | Repair, rebalance, chaos test | done |
 | Locks, retention, GC | done |
-| Hardening and numbers | planned |
+| Hardening and numbers | done |
 | Ops assistant; a Rewind backend | planned |
 
 ## Try it
@@ -486,15 +486,45 @@ load:
 
 | | |
 |---|---|
-| Back up 1 GiB of random data | 9.3 s (about 115 MB/s), 911 chunks |
+| Back up 1 GiB of random data, one node | 9.3 s (about 115 MB/s), 911 chunks |
 | Back it up again | 4.2 s, nothing sent |
-| Restore it | 12.9 s; chunks are fetched one at a time for now |
 | Back up WAYNE's source tree (422 files, 18 MB) | 434 chunks; `diff -r` on the restore finds nothing |
+
+## Numbers
+
+One machine (an Apple M2, 8 cores, a local SSD), five nodes and three metadata
+replicas in one process over loopback, every chunk on three nodes, 256 MB of
+random data in files of 0.25 to 3.5 MB. `ARK_NUMBERS=1 go test ./chaos -run
+TestNumbers -v` and `ARK_NUMBERS=1 go test ./meta -run TestCommitNumbers -v` print
+them; a run varies by 10 or 20 percent.
+
+| | |
+|---|---|
+| Back up, first time | 4.6 s, 59 MB/s (each chunk is written, and fsynced, on three nodes) |
+| Back up again, nothing changed | 0.47 s, nothing sent |
+| Restore, one chunk at a time | 1.2 s, 220 MB/s |
+| Restore, 8 read ahead (the default) | 0.84 s, 320 MB/s |
+| Restore, 16 or 32 read ahead | 0.71 s, 375 MB/s |
+| One 1 MiB chunk, read | p50 2.0 ms, p99 5.2 ms |
+| One 1 MiB chunk, written to 3 nodes (2 must answer) | p50 19.5 ms, p99 31 ms |
+| A node holding 260 MB dies | every chunk back on three nodes 4.7 s after it is declared dead (58 MB/s of copying); declaring takes 30 s by default |
+| Commit a backup in the catalog (two Raft proposals), alone | p50 26 ms, p99 35 ms: two fsyncs in a row, the leader's and a follower's |
+| Sixteen clients committing at once | 409 a second; 66 a second before proposals waiting together shared one write of the log |
+| The chunker | 1.8 GB/s; SHA-256 is 2.5 GB/s |
+| The metadata state machine, begin and commit of a backup | 37 µs |
+
+Where the time goes (a CPU profile of the run): about half is system calls (the
+writes and fsyncs of three copies of everything), 18 percent SHA-256 (the client
+hashes each chunk, each node hashes what it stores, and reads are checked), the
+rest scheduling. The two fixes the numbers led to: a restore reads chunks ahead
+of the one it is writing, and the metadata loop takes in everything already
+waiting before it writes its log.
 
 ## Tests
 
 ```
 go test ./...
+scripts/fuzz.sh [SECONDS]  # every fuzz target, 10 s each by default
 scripts/e2e.sh DIR       # one node: back up DIR, restore, compare, damage a chunk
 scripts/cluster.sh DIR   # five nodes, killed with kill -9 two at a time
 scripts/meta.sh DIR      # five nodes with metadata: a node and the leader killed
