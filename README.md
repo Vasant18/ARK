@@ -77,7 +77,9 @@ arknode -gen-raft-key raft.key              # each replica's key; prints the pub
 arknode -dir D -listen ADDR -id n1 -meta URL1,URL2,URL3 \
   -raft-id 1 -raft-key raft.key -raft-dir D/raft -raft-peers 1=URL1,2=URL2,3=URL3 -raft-keys 1=HEX1,2=HEX2,3=HEX3
 export ARK_META=URL1,URL2,URL3
-ark member add n1 URL1                      # a node joins only when added
+NODEPUB=$(arknode -gen-raft-key node1.key)  # the node's own key, for signed heartbeats
+#   (and add -node-key node1.key to the arknode line above)
+ark member add n1 URL1 $NODEPUB             # a node joins only when added
 ark put -set laptop ~/src                   # stored, and recorded in the catalog
 ark backups laptop
 ark members                                 # health, silence, what each last reported
@@ -362,12 +364,14 @@ ark repair     # healthy, or what is under-replicated, misplaced or surplus
   - root on the metadata leader can name holders it controls and have
     the nodes drop their copies; like a majority of the Raft nodes, it is
     out of scope;
-  - heartbeats prove only the cluster token: whoever holds it
-    can beat for a node, keeping a dead one alive or taking its tasks, so
-    its repairs wait until they are handed out again 30 s later. It
-    cannot make a copy go: every drop still reads and checks real copies
-    from nodes that say who they are. Signed heartbeats, a key per node as
-    the Raft replicas have, would close it;
+  - a node added without a key beats on the cluster token alone, so whoever
+    holds it can beat for that node, keeping a dead one alive or taking its
+    tasks (its repairs wait until they are handed out again 30 s later); it
+    cannot make a copy go, since every drop reads and checks real copies
+    from nodes that say who they are. Give each node a key (`arknode
+    -gen-raft-key`, `-node-key`, `ark member add ID URL KEY`) and its
+    heartbeats are signed and not replayable; `ark members` marks the nodes
+    that have none. The answer to a heartbeat is not signed;
   - a listing is the node's whole inventory, up to a million chunks, held
     in the leader's memory; a busy node is listed again in full. Listing
     only what changed is planned;

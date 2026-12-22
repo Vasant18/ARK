@@ -144,9 +144,19 @@ loss of a minority and every node sees it in the same order.
   can be had again from the nodes. A new leader rebuilds it in a few
   seconds; until a node is listed it gets no tasks and no drop counts on
   it.
-- **Known gaps:** heartbeats prove only the cluster token, so a token
-  holder can beat for a node and take its tasks, delaying repairs but
-  dropping nothing (signed heartbeats would close it); a node lying about
+- **Signed heartbeats.** A node added with a public key
+  (`ark member add ID URL KEY`) is believed only when its heartbeat is
+  signed with the matching private key (`arknode -node-key`): the signature
+  covers the node's id, the time and the body's hash, the time must be near
+  the leader's and later than the last accepted from that node, so a
+  captured heartbeat cannot be moved to another node or played again. A key
+  is set once and never changes. A member without a key still beats on the
+  token alone, and `ark members` says so.
+- **Known gaps:** a member without a key can be beaten for by a token holder,
+  who then keeps a dead node alive or takes its tasks, dropping nothing
+  (give every node a key); the answer to a heartbeat is not signed, so
+  someone who can alter traffic between a node and the leader can alter its
+  tasks (a drop still reads and checks real copies first); a node lying about
   what it holds hides its losses (its chunks have R−1 real copies); root on the metadata leader can direct
   drops by naming holders it controls (out of scope, like a Raft
   majority); full listings cap at a million chunks a node and are redone
@@ -215,7 +225,7 @@ loss of a minority and every node sees it in the same order.
 | A network partition | Split the cluster | Only the side with a Raft majority commits; the other side can still serve reads of chunks it holds |
 | A stolen cluster token | Speak Raft: forge votes, entries, a snapshot | Raft traffic is signed by each replica's own key; the token is not enough |
 | A stolen cluster token | Add a member at another spelling of a node's address, so repair counts one disk twice and drops the rest | One address under two ids is refused; the leader and every dropping node check the id each address answers with |
-| A stolen cluster token | Beat for a node: keep it alive, take its tasks | Not closed: repairs wait for tasks to be handed out again; drops still need real, checked copies. Signed heartbeats would close it |
+| A stolen cluster token | Beat for a node: keep it alive, take its tasks | Closed for members added with a key: a heartbeat must be signed by the node, fresh and not replayed. Not closed for members without one: repairs wait for tasks to be handed out again, and drops still need real, checked copies |
 | Root on one Raft node | Speak as the other replicas | It signs only as itself; a forged batch does not verify |
 | Root on a majority of the Raft nodes | Rewrite the metadata | Out of scope, stated plainly |
 
