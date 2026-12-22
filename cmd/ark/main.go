@@ -28,6 +28,7 @@ import (
 	"github.com/Vasant18/ark/client"
 	"github.com/Vasant18/ark/manifest"
 	"github.com/Vasant18/ark/meta"
+	"github.com/Vasant18/ark/opsmcp"
 	"github.com/Vasant18/ark/place"
 )
 
@@ -53,6 +54,8 @@ const usage = `usage: ark [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-wr
   policies               every set's policy
   gc                     how far collection has got
   status                 every node's counts and last scrub
+  mcp                    a read-only MCP server about the cluster on stdin and stdout,
+                         for an assistant (wayne -mcp); it changes nothing
 
 With metadata (-meta or ARK_META: the metadata replicas), the storage
 nodes come from it: dead ones are left out, and suspect ones are read from
@@ -255,6 +258,28 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 			fmt.Println(clean(fmt.Sprintf("%-20s %s", set, describe(ps[set]))))
 		}
 		return nil
+	case cmd == "mcp" && len(args) == 0:
+		if err := e.needMeta(cmd); err != nil {
+			return err
+		}
+		// Read-only, on stdin and stdout. Every node the metadata lists is asked for its
+		// own account, dead ones too, and the list is made afresh for each question since a
+		// session outlives a node's health.
+		src := opsmcp.Cluster{Meta: e.meta, AllNodes: func(ctx context.Context) (*client.Cluster, error) {
+			all, err := e.meta.Members(ctx)
+			if err != nil {
+				return nil, err
+			}
+			var ms []place.Member
+			for _, m := range all {
+				ms = append(ms, place.Member{ID: m.ID, URL: m.URL})
+			}
+			if len(ms) == 0 {
+				return nil, fmt.Errorf("the metadata lists no storage node")
+			}
+			return client.NewCluster(ms, e.token, min(e.r, len(ms)), min(e.w, e.r, len(ms)))
+		}}
+		return opsmcp.Serve(ctx, os.Stdin, os.Stdout, src)
 	case cmd == "gc" && len(args) == 0:
 		if err := e.needMeta(cmd); err != nil {
 			return err
