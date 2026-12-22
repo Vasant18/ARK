@@ -504,8 +504,10 @@ wayne -mcp ops/servers.json "$(cat ops/ask.md) Is the cluster healthy?"
   cannot carry a line that looks like an instruction, and every answer begins by
   saying it is cluster data. Answers are cut at 24 KB and the backup list at the
   newest 200.
-- **It asks the nodes themselves,** dead ones too: `node_stats` says
-  "could not be asked" for a node that is down, which is part of the picture.
+- **It asks the live nodes themselves,** and not the dead ones: every call to a
+  node carries the cluster token, and a dead node's address may be someone
+  else's by now. `node_stats` names the nodes it did not ask; `members` says
+  they are dead.
 - Checked on a real cluster: `scripts/ops.sh DIR` starts five nodes, asks, kills
   one with `kill -9`, asks again, and compares the catalog before and after.
 

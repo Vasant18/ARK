@@ -262,22 +262,12 @@ func (e *env) run(ctx context.Context, cmd string, args []string) error {
 		if err := e.needMeta(cmd); err != nil {
 			return err
 		}
-		// Read-only, on stdin and stdout. Every node the metadata lists is asked for its
-		// own account, dead ones too, and the list is made afresh for each question since a
+		// Read-only, on stdin and stdout. The nodes asked for their own account are the
+		// ones the metadata does not take for dead, made afresh for each question since a
 		// session outlives a node's health.
-		src := opsmcp.Cluster{Meta: e.meta, AllNodes: func(ctx context.Context) (*client.Cluster, error) {
-			all, err := e.meta.Members(ctx)
-			if err != nil {
-				return nil, err
-			}
-			var ms []place.Member
-			for _, m := range all {
-				ms = append(ms, place.Member{ID: m.ID, URL: m.URL})
-			}
-			if len(ms) == 0 {
-				return nil, fmt.Errorf("the metadata lists no storage node")
-			}
-			return client.NewCluster(ms, e.token, min(e.r, len(ms)), min(e.w, e.r, len(ms)))
+		src := opsmcp.Cluster{Meta: e.meta, LiveNodes: func(ctx context.Context) (*client.Cluster, error) {
+			e.cluster = nil
+			return e.chunks(ctx)
 		}}
 		return opsmcp.Serve(ctx, os.Stdin, os.Stdout, src)
 	case cmd == "gc" && len(args) == 0:

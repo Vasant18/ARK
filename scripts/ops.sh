@@ -71,7 +71,7 @@ kill -9 "${pids[5]}"; wait "${pids[5]}" 2>/dev/null || true
 waitfor n5 dead 15
 out=$(ask members node_stats cluster_overview)
 grep -q 'n5  dead' <<<"$out" && ok "after kill -9, members says n5 is dead"
-grep -q 'n5: could not be asked' <<<"$out" && ok "and node_stats says n5 did not answer"
+grep -q 'not asked, taken for dead by the metadata: n5' <<<"$out" && ok "and node_stats does not ask it: a dead node's address may be someone else's, and every call carries the token"
 sleep 8
 out=$(ask repair_status)
 grep -q 'healthy: every chunk is on all of its copies' <<<"$out" && ok "the four that are left have repaired the chunks n5 held"

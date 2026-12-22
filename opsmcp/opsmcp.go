@@ -40,10 +40,10 @@ type Source interface {
 // node for what it holds.
 type Cluster struct {
 	Meta *meta.Client
-	// AllNodes returns a client for every storage node the metadata lists, the
-	// dead ones too: asking a dead node, and saying it did not answer, is part of
-	// the picture.
-	AllNodes func(ctx context.Context) (*client.Cluster, error)
+	// LiveNodes returns a client for the storage nodes the metadata does not take
+	// for dead. A dead node is not asked: its address may be someone else's by now,
+	// and every call carries the cluster token. The members tool says it is dead.
+	LiveNodes func(ctx context.Context) (*client.Cluster, error)
 }
 
 func (c Cluster) Health(ctx context.Context) ([]meta.Seen, error)       { return c.Meta.Health(ctx) }
@@ -56,7 +56,7 @@ func (c Cluster) Policies(ctx context.Context) (map[string]meta.Policy, error) {
 }
 func (c Cluster) GC(ctx context.Context) (meta.GCStatus, error) { return c.Meta.GC(ctx) }
 func (c Cluster) Nodes(ctx context.Context) ([]client.MemberStatus, error) {
-	cl, err := c.AllNodes(ctx)
+	cl, err := c.LiveNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -311,13 +311,16 @@ func overview(ctx context.Context, src Source, _ json.RawMessage) (string, error
 	if err != nil {
 		return "", err
 	}
-	counts := map[meta.Health]int{}
+	counts := map[string]int{}
 	for _, m := range seen {
-		counts[m.Health]++
+		counts[health(m.Health)]++
 	}
-	fmt.Fprintf(&b, "storage nodes: %d (alive %d, suspect %d, dead %d)\n", len(seen), counts[meta.Alive], counts[meta.Suspect], counts[meta.Dead])
+	fmt.Fprintf(&b, "storage nodes: %d (alive %d, suspect %d, dead %d)\n", len(seen), counts["alive"], counts["suspect"], counts["dead"])
+	if counts["unknown"] > 0 {
+		fmt.Fprintf(&b, "  %d nodes report a health that is none of alive, suspect or dead\n", counts["unknown"])
+	}
 	for _, m := range seen {
-		fmt.Fprintf(&b, "  %s: %s since %s, silent %s%s\n", clean(m.ID), m.Health, m.Since.UTC().Format(time.RFC3339), clean(m.SilentFor), unsigned(m))
+		fmt.Fprintf(&b, "  %s: %s since %s, silent %s%s\n", clean(m.ID), health(m.Health), m.Since.UTC().Format(time.RFC3339), clean(m.SilentFor), unsigned(m))
 	}
 	rs, err := src.Repair(ctx)
 	if err != nil {
@@ -329,6 +332,16 @@ func overview(ctx context.Context, src Source, _ json.RawMessage) (string, error
 		writeGC(&b, g)
 	}
 	return b.String(), nil
+}
+
+// health is a node's health as one of the three the state machine has: whatever a
+// confused or lying leader sends, nothing else is printed.
+func health(h meta.Health) string {
+	switch h {
+	case meta.Alive, meta.Suspect, meta.Dead:
+		return string(h)
+	}
+	return "unknown"
 }
 
 func unsigned(m meta.Seen) string {
@@ -345,7 +358,7 @@ func members(ctx context.Context, src Source, _ json.RawMessage) (string, error)
 	}
 	var b strings.Builder
 	for _, m := range seen {
-		fmt.Fprintf(&b, "%s  %s since %s  silent %s  %s%s\n", clean(m.ID), m.Health, m.Since.UTC().Format(time.RFC3339), clean(m.SilentFor), clean(m.URL), unsigned(m))
+		fmt.Fprintf(&b, "%s  %s since %s  silent %s  %s%s\n", clean(m.ID), health(m.Health), m.Since.UTC().Format(time.RFC3339), clean(m.SilentFor), clean(m.URL), unsigned(m))
 		if m.Stats != nil {
 			fmt.Fprintf(&b, "    last reported: %d chunks, %d bytes, %d quarantined\n", m.Stats.Chunks, m.Stats.Bytes, m.Stats.Quarantined)
 		}
@@ -393,7 +406,7 @@ func repairStatus(ctx context.Context, src Source, _ json.RawMessage) (string, e
 			fresh = "view fresh"
 		}
 		fmt.Fprintf(&b, "  %s: %s, %d chunks listed, %s, %d tasks planned; has done %d copies, %d drops, %d collects, %d failures; listings kept by %d full reads and %d change reads\n",
-			clean(n.ID), n.Health, n.Listed, fresh, n.Tasks, n.Done.Copied, n.Done.Dropped, n.Done.Collected, n.Done.Failed, n.FullListings, n.DeltaListings)
+			clean(n.ID), health(n.Health), n.Listed, fresh, n.Tasks, n.Done.Copied, n.Done.Dropped, n.Done.Collected, n.Done.Failed, n.FullListings, n.DeltaListings)
 	}
 	return b.String(), nil
 }
@@ -404,6 +417,17 @@ func nodeStats(ctx context.Context, src Source, _ json.RawMessage) (string, erro
 		return "", err
 	}
 	var b strings.Builder
+	if seen, err := src.Health(ctx); err == nil {
+		var dead []string
+		for _, m := range seen {
+			if health(m.Health) == "dead" {
+				dead = append(dead, clean(m.ID))
+			}
+		}
+		if len(dead) > 0 {
+			fmt.Fprintf(&b, "not asked, taken for dead by the metadata: %s\n", strings.Join(dead, ", "))
+		}
+	}
 	for _, n := range ns {
 		if n.Error != "" || n.Status == nil {
 			fmt.Fprintf(&b, "%s: could not be asked: %s\n", clean(n.Member.ID), clean(n.Error))

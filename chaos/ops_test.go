@@ -11,10 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Vasant18/ark/client"
 	"github.com/Vasant18/ark/meta"
 	"github.com/Vasant18/ark/opsmcp"
-	"github.com/Vasant18/ark/place"
 )
 
 // The ops assistant's tools, against a real cluster: they say what is true (a node
@@ -28,7 +26,7 @@ func TestTheOpsToolsReadARealClusterAndChangeNothing(t *testing.T) {
 	ir, iw := io.Pipe()
 	or, ow := io.Pipe()
 	go func() {
-		opsmcp.Serve(context.Background(), ir, ow, opsmcp.Cluster{Meta: c.meta, AllNodes: c.everyNode})
+		opsmcp.Serve(context.Background(), ir, ow, opsmcp.Cluster{Meta: c.meta, LiveNodes: c.chunks})
 		ow.Close()
 	}()
 	defer iw.Close()
@@ -87,26 +85,8 @@ func TestTheOpsToolsReadARealClusterAndChangeNothing(t *testing.T) {
 	if s := ask("members"); !strings.Contains(s, gone.id+"  dead") {
 		t.Errorf("the dead node is not shown dead:\n%s", s)
 	}
-	if s := ask("node_stats"); !strings.Contains(s, gone.id+": could not be asked") || strings.Count(s, "chunks,") != 3 {
+	if s := ask("node_stats"); !strings.Contains(s, "not asked, taken for dead by the metadata: "+gone.id) || strings.Count(s, "chunks,") != 3 {
 		t.Errorf("node stats after the kill:\n%s", s)
 	}
 	c.waitWhole(30 * time.Second)
-}
-
-// everyNode is a client for every member, dead ones too.
-func (c *cluster) everyNode(ctx context.Context) (*client.Cluster, error) {
-	all, err := c.meta.Members(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var ms []place.Member
-	for _, m := range all {
-		ms = append(ms, place.Member{ID: m.ID, URL: m.URL})
-	}
-	cl, err := client.NewCluster(ms, token, min(replicas, len(ms)), min(2, len(ms)))
-	if err != nil {
-		return nil, err
-	}
-	cl.Timeout = 2 * time.Second
-	return cl, nil
 }
