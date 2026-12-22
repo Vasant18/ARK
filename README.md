@@ -23,7 +23,7 @@ architecture, the threat model and the plan.
 | Locks, retention, GC | done |
 | Hardening and numbers | done |
 | Ops assistant | done |
-| A Rewind backend | planned |
+| A Rewind backend | done |
 
 ## Try it
 
@@ -510,6 +510,19 @@ wayne -mcp ops/servers.json "$(cat ops/ask.md) Is the cluster healthy?"
   they are dead.
 - Checked on a real cluster: `scripts/ops.sh DIR` starts five nodes, asks, kills
   one with `kill -9`, asks again, and compares the catalog before and after.
+
+## Rewind on ARK
+
+[Rewind](https://github.com/Vasant18/rewind), the undo for AI agents, can keep
+its store here (`rewind -ark URL,... -ark-name NAME -ark-lock 30d`). Its
+objects are ARK chunks; each record is a backup in the set `rewind/NAME`, whose
+manifest lists the objects put since the last record, so collection counts them
+in use; and the set's compliance lock keeps the timeline, and everything it points
+to, from being forgotten, whatever the caller. The code is Rewind's (`arkstore/`,
+a `store.Backend`), tested against a cluster in process and by
+`scripts/ark-e2e.sh` in Rewind with the real binaries. It rests on what is
+built here: that a chunk is kept while a backup lists it, that a commit a sweep
+overlapped is refused so the writer sends again, and that locks only grow.
 
 ## Numbers
 
