@@ -267,10 +267,11 @@ func (s *State) addMember(c Command) error {
 		switch {
 		case old.URL != m.URL:
 			return fmt.Errorf("%w: member %s is at %s already", ErrRefused, m.ID, old.URL)
-		case m.Key != "" && old.Key != "" && old.Key != m.Key:
-			return fmt.Errorf("%w: member %s has a key already, and it does not change", ErrRefused, m.ID)
-		case m.Key != "" && old.Key == "":
-			old.Key = m.Key
+		case m.Key != "" && old.Key != m.Key:
+			// A key is given when a member is added and never after: letting the
+			// token set one on a member that has none would let a token holder
+			// take over its identity, and shut out the node itself, for good.
+			return fmt.Errorf("%w: member %s is added already, %s", ErrRefused, m.ID, map[bool]string{true: "with another key", false: "without a key, and it cannot be given one"}[old.Key != ""])
 		}
 		return nil
 	}

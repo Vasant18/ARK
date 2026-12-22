@@ -142,27 +142,55 @@ func TestForgedBeatsDoNotKeepAKeyedNodeAlive(t *testing.T) {
 	waitFor(t, cl, "n1", Dead, 5*time.Second)
 }
 
-// A key is set once: it may be given to a member that has none, and never changed.
-func TestAMembersKeyIsSetOnceAndNeverChanges(t *testing.T) {
+// A key is given when a member is added, and never after: not to one that has
+// none (the token would take over its identity and shut the node out) and never
+// changed.
+func TestAMembersKeyIsGivenWhenItIsAddedAndNeverAfter(t *testing.T) {
 	c := newMetaCluster(t, 3, 0)
 	c.leader()
 	cl := c.client()
 	_, a := nodeKey(t)
 	_, b := nodeKey(t)
-	must(t, cl.AddMember(ctx(t), "n1", "http://127.0.0.1:1"))
 	must(t, cl.AddMemberWithKey(ctx(t), "n1", "http://127.0.0.1:1", a))
 	must(t, cl.AddMemberWithKey(ctx(t), "n1", "http://127.0.0.1:1", a))
 	must(t, cl.AddMember(ctx(t), "n1", "http://127.0.0.1:1"))
 	if err := cl.AddMemberWithKey(ctx(t), "n1", "http://127.0.0.1:1", b); err == nil {
 		t.Error("a member's key was changed")
 	}
-	if err := cl.AddMemberWithKey(ctx(t), "n2", "http://127.0.0.1:2", "not-a-key"); err == nil {
+	must(t, cl.AddMember(ctx(t), "n2", "http://127.0.0.1:2"))
+	if err := cl.AddMemberWithKey(ctx(t), "n2", "http://127.0.0.1:2", b); err == nil {
+		t.Error("a member that was added without a key was given one")
+	}
+	if err := cl.AddMemberWithKey(ctx(t), "n3", "http://127.0.0.1:3", "not-a-key"); err == nil {
 		t.Error("a member was added with a key that is not one")
 	}
 	ms, err := cl.Members(ctx(t))
 	must(t, err)
-	if len(ms) != 1 || ms[0].Key != a {
+	keys := map[string]string{}
+	for _, m := range ms {
+		keys[m.ID] = m.Key
+	}
+	if len(ms) != 2 || keys["n1"] != a || keys["n2"] != "" {
 		t.Errorf("members: %+v", ms)
+	}
+}
+
+// A heartbeat signed before the leader's term began is refused: it may have been
+// heard by the leader before, and a captured one must not be played to the next.
+func TestABeatSignedBeforeThisLeadersTermIsRefused(t *testing.T) {
+	c := newMetaClusterWith(t, 3, quickDetection)
+	l := c.leader()
+	cl := c.client()
+	k, pub := nodeKey(t)
+	must(t, cl.AddMemberWithKey(ctx(t), "n1", "http://127.0.0.1:1", pub))
+	since := l.srv.Load().leaderSince()
+	hb := Heartbeat{ID: "n1", Stats: node.Stats{Chunks: 1}}
+	body, _ := json.Marshal(hb)
+	if status, _ := postBeat(t, l.ts.URL, hb, signBeat(k, "n1", since.Add(-time.Second), body)); status != 401 {
+		t.Errorf("signed a second before the term began: %d, want 401", status)
+	}
+	if status, out := postBeat(t, l.ts.URL, hb, signBeat(k, "n1", time.Now(), body)); status != 200 {
+		t.Errorf("signed now: %d %s", status, out)
 	}
 }
 

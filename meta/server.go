@@ -110,6 +110,10 @@ type Server struct {
 
 	mu     sync.Mutex
 	status raft.Status
+	// ledTerm is the term this replica last became leader in, and ledSince when it
+	// did, by its own clock.
+	ledTerm  uint64
+	ledSince time.Time
 }
 
 // Open starts a replica from its log, and its loop and senders.
@@ -266,8 +270,18 @@ func (s *Server) run() {
 		}
 		s.mu.Lock()
 		s.status = s.node.Status()
+		if s.status.State == raft.Leader && (s.ledSince.IsZero() || s.status.Term != s.ledTerm) {
+			s.ledTerm, s.ledSince = s.status.Term, time.Now()
+		}
 		s.mu.Unlock()
 	}
+}
+
+// leaderSince is when this replica last became leader, by its own clock.
+func (s *Server) leaderSince() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ledSince
 }
 
 // maxDrain bounds how much is taken in before the log is written, so a flood

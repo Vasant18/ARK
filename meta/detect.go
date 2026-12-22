@@ -184,6 +184,11 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if m.Key != "" {
 		pub, _ := ParsePublicKey(m.Key)
 		at, err := checkBeat(r.Header.Get(nodeHeader), pub, hb.ID, now, body)
+		// A heartbeat signed before this replica became leader may have been
+		// heard by the leader before, and is not taken on from a replay.
+		if err == nil && time.Unix(0, at).Before(s.leaderSince()) {
+			err = errors.New("signed before this leader's term began: signed again, it will be taken")
+		}
 		if err == nil && !s.det.fresh(hb.ID, at) {
 			err = errors.New("a heartbeat no later than the last one: replayed")
 		}

@@ -149,9 +149,13 @@ loss of a minority and every node sees it in the same order.
   signed with the matching private key (`arknode -node-key`): the signature
   covers the node's id, the time and the body's hash, the time must be near
   the leader's and later than the last accepted from that node, so a
-  captured heartbeat cannot be moved to another node or played again. A key
-  is set once and never changes. A member without a key still beats on the
-  token alone, and `ark members` says so.
+  captured heartbeat cannot be moved to another node or played again, and a
+  leader takes none signed before its own term began (so one captured under
+  the last leader is not played to the next). A key is given when the member
+  is added and never after: the token could otherwise set one on a node that
+  has none, take over its identity and shut it out. A member without a key
+  still beats on the token alone, and `ark members` says so; the nodes'
+  clocks must agree with the leader's to within a few seconds.
 - **Known gaps:** a member without a key can be beaten for by a token holder,
   who then keeps a dead node alive or takes its tasks, dropping nothing
   (give every node a key); the answer to a heartbeat is not signed, so
