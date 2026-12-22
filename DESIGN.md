@@ -255,7 +255,8 @@ loss of a minority and every node sees it in the same order.
 | Repair and rebalance; chaos test | Kill nodes and corrupt chunks during an upload: every backup restores, and the cluster returns to R copies |
 | Locks, retention, GC | Attacks with an admin token fail on locked backups; GC races with uploads lose nothing |
 | Hardening and numbers | Fuzzed parsers and state machine; kill tests; signed heartbeats; listings that follow changes; throughput, latency and repair-time measured (README, Numbers) |
-| An ops assistant and a Rewind backend | A WAYNE agent explains cluster health from read-only tools; Rewind can keep its store on ARK |
+| An ops assistant | An MCP server of read-only tools (`ark mcp`) that a WAYNE agent explains cluster health from; it changes nothing |
+| A Rewind backend | Rewind can keep its store on ARK |
 
 ## Stack
 

@@ -13,13 +13,14 @@ network beyond loopback.
 | `scripts/meta.sh` | `127.0.0.1:17621` to `17625`, five nodes, three of them metadata replicas | until the script ends |
 | `scripts/chaos.sh` | `127.0.0.1:17631` to `17635`, five nodes, three of them metadata replicas | until the script ends |
 | `scripts/gc.sh` | `127.0.0.1:17641` to `17643`, three nodes, each a metadata replica | until the script ends |
+| `scripts/ops.sh` | `127.0.0.1:17651` to `17655`, five nodes, three of them metadata replicas | until the script ends |
 | `arknode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
 
 Before a script, check its ports are free:
 
 ```
 lsof -nP -iTCP:17600 -sTCP:LISTEN
-for p in 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632 17633 17634 17635 17641 17642 17643; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
+for p in 17651 17652 17653 17654 17655 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632 17633 17634 17635 17641 17642 17643; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
 ```
 
 Every script kills its nodes and deletes its temporary directory when it

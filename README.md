@@ -22,7 +22,8 @@ architecture, the threat model and the plan.
 | Repair, rebalance, chaos test | done |
 | Locks, retention, GC | done |
 | Hardening and numbers | done |
-| Ops assistant; a Rewind backend | planned |
+| Ops assistant | done |
+| A Rewind backend | planned |
 
 ## Try it
 
@@ -479,6 +480,35 @@ The metadata rests on Raft, implemented here.
 - **Every call needs the cluster token**, compared in constant time. The
   token comes from the environment, so it stays out of the process list.
 
+## The ops assistant (`opsmcp/`, `ark mcp`)
+
+`ark mcp` is a read-only MCP server about the cluster, on stdin and stdout, so
+any agent that speaks MCP can be asked how the cluster is and can explain it.
+Seven tools: `cluster_overview` (start here), `members`, `repair_status`,
+`node_stats`, `list_backups`, `policies`, `gc_status`. With WAYNE, whose MCP
+client was checked against it:
+
+```
+export ARK_META=URL1,URL2,URL3 ARK_TOKEN=...
+wayne -mcp ops/servers.json "$(cat ops/ask.md) Is the cluster healthy?"
+```
+
+- **It cannot change anything.** The server reads through a `Source` with six
+  methods, all reads (a test fails if one is added); every tool is annotated
+  read-only; no argument reaches a write. Nothing in the storage path depends on
+  a model: the agent is only ever a reader. With the cluster token in the
+  server's environment it could, in principle, be given more, which is why that
+  list is short and under test.
+- **What the cluster says is data.** A node's name, an address and the error
+  text a node returns are cleaned of control and hidden characters, so they
+  cannot carry a line that looks like an instruction, and every answer begins by
+  saying it is cluster data. Answers are cut at 24 KB and the backup list at the
+  newest 200.
+- **It asks the nodes themselves,** dead ones too: `node_stats` says
+  "could not be asked" for a node that is down, which is part of the picture.
+- Checked on a real cluster: `scripts/ops.sh DIR` starts five nodes, asks, kills
+  one with `kill -9`, asks again, and compares the catalog before and after.
+
 ## Numbers
 
 One node over loopback, on an Apple M-series laptop (APFS), under other
@@ -530,6 +560,7 @@ scripts/cluster.sh DIR   # five nodes, killed with kill -9 two at a time
 scripts/meta.sh DIR      # five nodes with metadata: a node and the leader killed
 scripts/chaos.sh DIR     # five nodes repairing themselves after kills and rot
 scripts/gc.sh DIR        # three nodes: a locked backup holds, a forgotten one is collected
+scripts/ops.sh DIR       # five nodes: the ops assistant's tools asked before and after a kill -9
 ```
 
 Offline, no network.

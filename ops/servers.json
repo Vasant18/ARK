@@ -1,0 +1,8 @@
+{"mcpServers": {
+  "ark": {
+    "command": "ark",
+    "args": ["mcp"],
+    "env": {"ARK_META": "${ARK_META}", "ARK_TOKEN": "${ARK_TOKEN}"},
+    "trust": true
+  }
+}}
