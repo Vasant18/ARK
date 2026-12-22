@@ -287,12 +287,12 @@ func (s *Server) listInto(term uint64, m Member) {
 	case d != nil && s.rep.lists[m.ID] == old && old != nil && old.gen == base:
 		// What changed is applied to the listing in place: every reader of it
 		// holds this lock.
-		for _, c := range d.Changes {
-			if c.Add {
-				old.chunks[c.Chunk] = struct{}{}
-			} else {
-				delete(old.chunks, c.Chunk)
-			}
+		if !old.apply(d) {
+			// A node that keeps adding chunks has more than the leader lists: its
+			// listing is dropped, and the next one in full says so.
+			log.Printf("ark: repair: %s holds over %d chunks: more than the leader lists", m.ID, maxListed)
+			delete(s.rep.lists, m.ID)
+			break
 		}
 		old.gen, old.exact, old.at = d.Gen, true, time.Now()
 		s.rep.deltas[m.ID]++
@@ -310,6 +310,35 @@ func (s *Server) listInto(term uint64, m Member) {
 	}
 }
 
+// apply puts what changed into the listing, in order. It says false if that left
+// more chunks than the leader lists.
+func (l *listing) apply(d *node.Changes) bool {
+	for _, c := range d.Changes {
+		if c.Add {
+			l.chunks[c.Chunk] = struct{}{}
+		} else {
+			delete(l.chunks, c.Chunk)
+		}
+	}
+	return len(l.chunks) <= maxListed
+}
+
+// checkChanges holds a node's answer to what a gen allows: the same epoch, no
+// change counted twice (each is one step of the gen, so there are no more than
+// the gen moved by), and no more than the node ever sends. A node cannot grow the
+// leader's memory by saying more than happened.
+func checkChanges(c node.Changes, since node.Gen) error {
+	switch {
+	case c.Gen.Epoch != since.Epoch || c.Gen.N < since.N:
+		return errors.New("a gen that is not after the one asked from")
+	case uint64(len(c.Changes)) > c.Gen.N-since.N:
+		return fmt.Errorf("%d changes in %d steps of the gen", len(c.Changes), c.Gen.N-since.N)
+	case len(c.Changes) > node.MaxChanges:
+		return fmt.Errorf("%d changes, more than a node sends", len(c.Changes))
+	}
+	return nil
+}
+
 // fullListEvery is how often a node's whole inventory is read again, whatever the
 // changes say: they are what the node counted, and the listing is what is on its disk.
 func (s *Server) fullListEvery() time.Duration {
@@ -325,8 +354,11 @@ func (s *Server) changes(ctx context.Context, id, url string, since node.Gen) (*
 	n := client.NewNode(url, s.cfg.Token)
 	n.Expect = id
 	c, err := n.Changes(ctx, since)
-	if err != nil || c.Full || c.Gen.Epoch != since.Epoch || c.Gen.N < since.N {
+	if err != nil || c.Full {
 		return nil, err
+	}
+	if err := checkChanges(c, since); err != nil {
+		return nil, fmt.Errorf("%s: %w", id, err)
 	}
 	return &c, nil
 }

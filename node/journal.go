@@ -8,8 +8,8 @@ import "github.com/Vasant18/ark/chunk"
 // so it starts empty when the store opens, which is also when the epoch changes.
 const (
 	journalSize = 1 << 16
-	// maxChanges is the most one answer carries. Past it, listing is cheaper.
-	maxChanges = 20000
+	// MaxChanges is the most one answer carries. Past it, listing is cheaper.
+	MaxChanges = 20000
 )
 
 // Change is one chunk arriving or leaving the store.
@@ -42,7 +42,7 @@ func (s *Store) Changes(since Gen) Changes {
 	defer s.jmu.Unlock()
 	cur := s.changes.Load()
 	out := Changes{Gen: Gen{s.epoch, cur}, Changes: []Change{}}
-	if since.Epoch != s.epoch || since.N > cur || cur-since.N > min(journalSize-1, maxChanges) {
+	if since.Epoch != s.epoch || since.N > cur || cur-since.N > min(journalSize-1, MaxChanges) {
 		out.Full = true
 		out.Changes = nil
 		return out

@@ -69,7 +69,7 @@ func TestTheJournalSaysWhenItCannotTell(t *testing.T) {
 	for name, since := range map[string]Gen{
 		"another epoch":              {g.Epoch + 1, s.Gen().N},
 		"a gen from the future":      {g.Epoch, s.Gen().N + 1},
-		"more than one answer has":   {g.Epoch, s.Gen().N - maxChanges - 1},
+		"more than one answer has":   {g.Epoch, s.Gen().N - MaxChanges - 1},
 		"further back than it keeps": g,
 	} {
 		if c := s.Changes(since); !c.Full || c.Changes != nil {
@@ -77,7 +77,7 @@ func TestTheJournalSaysWhenItCannotTell(t *testing.T) {
 		}
 	}
 	// Just inside what it keeps, the ring has wrapped and still answers.
-	if c := s.Changes(Gen{g.Epoch, s.Gen().N - maxChanges}); c.Full || len(c.Changes) != maxChanges {
+	if c := s.Changes(Gen{g.Epoch, s.Gen().N - MaxChanges}); c.Full || len(c.Changes) != MaxChanges {
 		t.Errorf("at the edge: full=%v %d changes", c.Full, len(c.Changes))
 	}
 }
