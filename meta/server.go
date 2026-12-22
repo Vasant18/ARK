@@ -50,6 +50,10 @@ type Config struct {
 	// (30 s).
 	RepairEvery, ListEvery, TaskTimeout time.Duration
 	TasksPerBeat                        int
+	// A node's listing is kept up to date from what changed, and read in full
+	// again every FullListEvery (10 min), since the changes are what the node
+	// counted and the listing is what is on its disk.
+	FullListEvery time.Duration
 	// An upload's session lasts SessionTTL (24 h). The leader collects
 	// every GCEvery (1 h): it condemns what no backup uses, and sweeps
 	// what is still unused after Grace (24 h). Retention runs as often.

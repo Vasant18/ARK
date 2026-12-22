@@ -37,6 +37,9 @@ type repairer struct {
 	// once. A slow node's listing holds up only its own.
 	listing map[string]bool
 	slots   chan struct{}
+	// fulls and deltas count how each node was last listed this term: in
+	// full, or by what changed.
+	fulls, deltas map[string]int
 	// pending is the chunks of the sweep under way, by round: repair
 	// leaves them alone, and the nodes listing them are told to delete
 	// them. sweepSeen is when this leader first saw each sweep, and
@@ -51,6 +54,7 @@ type listing struct {
 	gen    node.Gen // the store's gen before the listing began
 	exact  bool     // and still its gen once it ended
 	at     time.Time
+	fullAt time.Time // when the whole inventory was last read, not just what changed
 	chunks map[chunk.Hash]struct{}
 }
 
@@ -75,6 +79,7 @@ func (r *repairer) reset(term uint64) {
 		r.gens, r.counts, r.lists = map[string]node.Gen{}, map[string]repair.Counts{}, map[string]*listing{}
 		r.plan, r.at, r.given = repair.Plan{}, time.Time{}, map[given]time.Time{}
 		r.listing = map[string]bool{}
+		r.fulls, r.deltas = map[string]int{}, map[string]int{}
 		r.pending, r.sweepSeen, r.collectGiven = map[chunk.Hash]uint64{}, map[uint64]time.Time{}, time.Time{}
 	}
 	if r.slots == nil {
@@ -142,13 +147,17 @@ type RepairStatus struct {
 
 // RepairNode is one node's part in repair.
 type RepairNode struct {
-	ID       string        `json:"id"`
-	Health   Health        `json:"health"`
-	Listed   int           `json:"listed"` // chunks in its last listing
-	ListedAt time.Time     `json:"listed_at,omitzero"`
-	Fresh    bool          `json:"fresh"` // listed exactly, and unchanged since
-	Tasks    int           `json:"tasks"` // in the plan for it
-	Done     repair.Counts `json:"done"`  // what it reports doing
+	ID       string    `json:"id"`
+	Health   Health    `json:"health"`
+	Listed   int       `json:"listed"` // chunks in its last listing
+	ListedAt time.Time `json:"listed_at,omitzero"`
+	Fresh    bool      `json:"fresh"` // listed exactly, and unchanged since
+	Tasks    int       `json:"tasks"` // in the plan for it
+	// How this node's listing has been kept this term: read in full, or by
+	// what changed since the last.
+	FullListings  int           `json:"full_listings"`
+	DeltaListings int           `json:"delta_listings"`
+	Done          repair.Counts `json:"done"` // what it reports doing
 }
 
 // repairLoop lists and plans while this replica leads.
@@ -208,7 +217,9 @@ func (s *Server) repairRound(term uint64) {
 		gen, heard := s.rep.gens[m.ID]
 		l := s.rep.lists[m.ID]
 		// A sweep is finished only on listings taken since it was seen.
-		changed := l == nil || !l.exact || l.gen != gen || (!sweepSince.IsZero() && !l.at.After(sweepSince))
+		// Besides a changed gen, a listing read in full long ago is read again: what the
+		// node counts is not all that can happen on its disk.
+		changed := l == nil || !l.exact || l.gen != gen || (!sweepSince.IsZero() && !l.at.After(sweepSince)) || now.Sub(l.fullAt) >= s.fullListEvery()
 		if heard && !s.rep.listing[m.ID] && changed && (l == nil || now.Sub(l.at) >= s.cfg.ListEvery) {
 			s.rep.listing[m.ID] = true
 			go s.listInto(term, m)
@@ -243,9 +254,28 @@ func (s *Server) listInto(term uint64, m Member) {
 		case <-ctx.Done():
 		}
 	}()
-	l, err := s.list(ctx, m.ID, m.URL)
-	if err != nil && ctx.Err() == nil {
-		log.Printf("ark: repair: listing %s: %v", m.ID, err)
+	s.rep.mu.Lock()
+	old := s.rep.lists[m.ID]
+	var base node.Gen
+	canDelta := old != nil && time.Since(old.fullAt) < s.fullListEvery()
+	if canDelta {
+		base = old.gen
+	}
+	s.rep.mu.Unlock()
+	var l *listing
+	var d *node.Changes
+	var err error
+	if canDelta {
+		d, err = s.changes(ctx, m.ID, m.URL, base)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("ark: repair: changes of %s: %v (listing it in full)", m.ID, err)
+		}
+	}
+	if d == nil {
+		l, err = s.list(ctx, m.ID, m.URL)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("ark: repair: listing %s: %v", m.ID, err)
+		}
 	}
 	s.rep.mu.Lock()
 	defer s.rep.mu.Unlock()
@@ -253,12 +283,52 @@ func (s *Server) listInto(term uint64, m Member) {
 		return
 	}
 	delete(s.rep.listing, m.ID)
-	if err == nil {
+	switch {
+	case d != nil && s.rep.lists[m.ID] == old && old != nil && old.gen == base:
+		// What changed is applied to the listing in place: every reader of it
+		// holds this lock.
+		for _, c := range d.Changes {
+			if c.Add {
+				old.chunks[c.Chunk] = struct{}{}
+			} else {
+				delete(old.chunks, c.Chunk)
+			}
+		}
+		old.gen, old.exact, old.at = d.Gen, true, time.Now()
+		s.rep.deltas[m.ID]++
+	case d != nil:
+		// The listing moved on while this was asked: the next round asks again.
+	case err == nil:
+		l.fullAt = l.at
 		s.rep.lists[m.ID] = l
-	} else if old := s.rep.lists[m.ID]; old != nil {
-		// Tried and failed: wait ListEvery before trying again.
-		old.at = time.Now()
+		s.rep.fulls[m.ID]++
+	default:
+		if old != nil {
+			// Tried and failed: wait ListEvery before trying again.
+			old.at = time.Now()
+		}
 	}
+}
+
+// fullListEvery is how often a node's whole inventory is read again, whatever the
+// changes say: they are what the node counted, and the listing is what is on its disk.
+func (s *Server) fullListEvery() time.Duration {
+	if s.cfg.FullListEvery > 0 {
+		return s.cfg.FullListEvery
+	}
+	return 10 * time.Minute
+}
+
+// changes asks a node what happened since gen, once the node at url says it is id.
+// It returns nil if the node cannot tell, and the caller lists it in full.
+func (s *Server) changes(ctx context.Context, id, url string, since node.Gen) (*node.Changes, error) {
+	n := client.NewNode(url, s.cfg.Token)
+	n.Expect = id
+	c, err := n.Changes(ctx, since)
+	if err != nil || c.Full || c.Gen.Epoch != since.Epoch || c.Gen.N < since.N {
+		return nil, err
+	}
+	return &c, nil
 }
 
 // list reads a node's whole inventory, once the node at url says it is id.
@@ -319,7 +389,8 @@ func (s *Server) repairStatus(w http.ResponseWriter, r *http.Request) {
 	out := RepairStatus{PlannedAt: s.rep.at, Replicas: s.cfg.Replicas, Report: s.rep.plan.Report,
 		Healthy: !s.rep.at.IsZero() && s.rep.plan.Report.Healthy(), Nodes: []RepairNode{}}
 	for _, m := range members {
-		n := RepairNode{ID: m.ID, Health: m.Health, Tasks: len(s.rep.plan.Tasks[m.ID]), Done: s.rep.counts[m.ID]}
+		n := RepairNode{ID: m.ID, Health: m.Health, Tasks: len(s.rep.plan.Tasks[m.ID]), Done: s.rep.counts[m.ID],
+			FullListings: s.rep.fulls[m.ID], DeltaListings: s.rep.deltas[m.ID]}
 		if l := s.rep.lists[m.ID]; l != nil {
 			n.Listed, n.ListedAt, n.Fresh = len(l.chunks), l.at, l.exact && l.gen == s.rep.gens[m.ID]
 		}
