@@ -118,6 +118,17 @@ loss of a minority and every node sees it in the same order.
   first page and after its last; it is fresh while the node's heartbeats
   still report that gen. Listings run on their own, a few at a time, so a
   slow node holds up only its own.
+  - *What changed, not everything.* The node keeps a journal of its last 65 536
+    changes, each numbered by the gen it brought the store to, and answers
+    `GET /v1/changes?epoch=E&since=N` with what happened after that gen. The
+    leader, holding a listing at gen N, asks for the changes since and applies
+    them to it in place, so a node with a million chunks that stored two is
+    followed in two entries. The node says it cannot tell (`full`) when the
+    epoch is another (it was reopened), the gen is too old for the journal, or
+    more than 20 000 things happened; the leader then lists it in full. It also
+    lists every node in full every 10 minutes whatever the journal says, since
+    the journal is what the node counted and the listing is what is on its
+    disk: a copy removed behind its back is found that way and put back.
 - **Repair is anti-entropy.** Every 2 s the leader compares where each
   chunk should be (rendezvous hashing over the nodes not dead) with the
   listings, and plans tasks for each node. The answer to a heartbeat
@@ -163,8 +174,8 @@ loss of a minority and every node sees it in the same order.
   tasks (a drop still reads and checks real copies first); a node lying about
   what it holds hides its losses (its chunks have R−1 real copies); root on the metadata leader can direct
   drops by naming holders it controls (out of scope, like a Raft
-  majority); full listings cap at a million chunks a node and are redone
-  in full when a node changes (listing only what changed is planned).
+  majority); a listing is capped at a million chunks a node, and read in full
+  every ten minutes.
 
 ### Immutability, retention and GC (`meta/`)
 

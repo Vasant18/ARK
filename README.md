@@ -372,9 +372,10 @@ ark repair     # healthy, or what is under-replicated, misplaced or surplus
     -gen-raft-key`, `-node-key`, `ark member add ID URL KEY`) and its
     heartbeats are signed and not replayable; `ark members` marks the nodes
     that have none. The answer to a heartbeat is not signed;
-  - a listing is the node's whole inventory, up to a million chunks, held
-    in the leader's memory; a busy node is listed again in full. Listing
-    only what changed is planned;
+  - a listing is the node's whole inventory, up to a million chunks, held in
+    the leader's memory; it is kept up to date from the node's journal of
+    what changed and read in full every ten minutes (`-full-list-every`),
+    which is also when a copy removed behind the node's back is noticed;
   - `-replicas` must match on the nodes running replicas and on clients.
 
 ## Raft (`raft/`)
