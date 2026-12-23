@@ -11,6 +11,30 @@ copies that remain. A backup is locked until its retention ends, and no call
 deletes it before then, whoever makes it. See [DESIGN.md](DESIGN.md) for the
 architecture, the threat model and the plan.
 
+## Architecture
+
+![ARK's architecture](docs/diagrams/ark-architecture.svg)
+
+- **Storage nodes** keep chunks, each named by its SHA-256 and checked on every
+  read. Which three nodes keep a chunk is worked out by every client alike, from
+  the member list alone.
+- **Metadata replicas** (three or five of the nodes, on Raft) keep the members and
+  their health, the catalog of backups, each set's policy and the locks, and the
+  sessions uploads run in. Their leader plans repair, applies retention and runs
+  collection, and tells the nodes what to do in the answers to their heartbeats.
+- **What stores in ARK**: the `ark` command, [Haven](https://github.com/Vasant18/Haven)
+  and [Rewind](https://github.com/Vasant18/Rewind). `ark mcp` lets an agent read
+  how the cluster is, and change nothing.
+
+| | |
+|---|---|
+| [The packages, and what uses what](docs/diagrams/components.svg) | ![](docs/diagrams/components.svg) |
+| [A backup: uploaded in a session, committed in the catalog](docs/diagrams/backup-flow.svg) | ![](docs/diagrams/backup-flow.svg) |
+| [A backup under locks and retention, and an unused chunk under collection](docs/diagrams/lifecycle.svg) | ![](docs/diagrams/lifecycle.svg) |
+
+The PlantUML sources and the Excalidraw file are beside the renders in
+[docs/diagrams](docs/diagrams).
+
 ## Status
 
 | Part | Status |
@@ -516,9 +540,19 @@ wayne -mcp ops/servers.json "$(cat ops/ask.md) Is the cluster healthy?"
 - Checked on a real cluster: `scripts/ops.sh DIR` starts five nodes, asks, kills
   one with `kill -9`, asks again, and compares the catalog before and after.
 
+## Haven on ARK
+
+[Haven](https://github.com/Vasant18/Haven), clean recovery from ransomware, keeps
+its snapshots, its ledger and its evidence here. Each protected directory is a set
+(`haven/NAME`), and its ledger is two more, locked for a day and for years. Haven's
+agents hold a put-only token: they store chunks, and their control plane, the one
+holder of the cluster token, checks each snapshot's manifest and commits it in an
+upload session. A snapshot judged suspect or infected, and the 48 before it, are
+locked as `ark lock` locks them, so retention cannot take what a recovery needs.
+
 ## Rewind on ARK
 
-[Rewind](https://github.com/Vasant18/rewind), the undo for AI agents, can keep
+[Rewind](https://github.com/Vasant18/Rewind), the undo for AI agents, can keep
 its store here (`rewind -ark URL,... -ark-name NAME -ark-lock 30d`). Its
 objects are ARK chunks; each record is a backup in the set `rewind/NAME`, whose
 manifest lists the objects put since the last record, so collection counts them
@@ -531,18 +565,7 @@ overlapped is refused so the writer sends again, and that locks only grow.
 
 ## Numbers
 
-One node over loopback, on an Apple M-series laptop (APFS), under other
-load:
-
-| | |
-|---|---|
-| Back up 1 GiB of random data, one node | 9.3 s (about 115 MB/s), 911 chunks |
-| Back it up again | 4.2 s, nothing sent |
-| Back up WAYNE's source tree (422 files, 18 MB) | 434 chunks; `diff -r` on the restore finds nothing |
-
-## Numbers
-
-One machine (an Apple M2, 8 cores, a local SSD), five nodes and three metadata
+On a cluster: one machine (an Apple M2, 8 cores, a local SSD), five nodes and three metadata
 replicas in one process over loopback, every chunk on three nodes, 256 MB of
 random data in files of 0.25 to 3.5 MB. `ARK_NUMBERS=1 go test ./chaos -run
 TestNumbers -v` and `ARK_NUMBERS=1 go test ./meta -run TestCommitNumbers -v` print
@@ -569,6 +592,15 @@ hashes each chunk, each node hashes what it stores, and reads are checked), the
 rest scheduling. The two fixes the numbers led to: a restore reads chunks ahead
 of the one it is writing, and the metadata loop takes in everything already
 waiting before it writes its log.
+
+On one node: over loopback, on an Apple M-series laptop (APFS), under other
+load:
+
+| | |
+|---|---|
+| Back up 1 GiB of random data, one node | 9.3 s (about 115 MB/s), 911 chunks |
+| Back it up again | 4.2 s, nothing sent |
+| Back up WAYNE's source tree (422 files, 18 MB) | 434 chunks; `diff -r` on the restore finds nothing |
 
 ## Tests
 
