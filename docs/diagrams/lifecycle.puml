@@ -1,0 +1,24 @@
+@startuml lifecycle
+title A backup under locks and retention, and an unused chunk under collection
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+
+state "Backup" as B {
+  [*] --> Locked : committed; locked by\nthe set's policy
+  Locked --> Locked : lengthened, never shortened;\ncommitted again, locked afresh
+  Locked --> Kept : the lock ends;\na retention rule keeps it
+  Locked --> Forgettable : the lock ends;\nno rule keeps it
+  Kept --> Forgettable : no rule keeps it now
+  Forgettable --> Forgotten : ark forget, or retention
+  Forgotten --> [*]
+}
+
+state "Chunk no backup uses" as K {
+  [*] --> Condemned : listed by a node,\nin no manifest
+  Condemned --> InUse : a backup commits it\nbefore the sweep
+  Condemned --> Swept : after the grace (24 h),\nstill unused
+  Swept --> Deleted : each node told, in\nits heartbeat's answer
+  InUse --> [*]
+  Deleted --> [*]
+}
+@enduml

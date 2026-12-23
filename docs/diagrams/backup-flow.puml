@@ -1,0 +1,29 @@
+@startuml backup-flow
+title A backup: uploaded in a session, committed in the catalog
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+participant "Client" as C
+participant "Metadata leader" as M
+participant "Three nodes\n(the chunk's ranking)" as N
+
+C -> M : begin a session\n(refused while a sweep is pending)
+M --> C : session
+loop every chunk of every file
+  C -> C : cut by content (FastCDC); hash
+  C -> N : HEAD: held by two of its three?
+  alt not held
+    C -> N : PUT to all three at once
+    N -> N : hash it; refuse if not its name;\nsync, link, make read-only
+    N --> C : two answers are enough;\nelse further down the ranking
+  end
+end
+C -> N : PUT the manifest, a chunk itself
+C -> M : commit the backup in its set, in the session
+alt a sweep began or finished since the session began
+  M --> C : refused, as swept
+  C -> M : a new session; send only what was swept
+else
+  M -> M : Raft: the backup in the catalog,\nlocked by the set's policy
+  M --> C : the backup's id: its manifest's hash
+end
+@enduml

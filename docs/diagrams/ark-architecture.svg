@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="1060" viewBox="0 0 1640 1060">
+<rect width="1640" height="1060" fill="#1e1e1e"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
+<rect x="40" y="130" width="360" height="700" rx="14" fill="#e8a23d" fill-opacity="0.08" stroke="#e8a23d" stroke-width="1"/>
+<rect x="560" y="130" width="520" height="360" rx="14" fill="#5fbf8f" fill-opacity="0.08" stroke="#5fbf8f" stroke-width="1"/>
+<rect x="560" y="570" width="520" height="420" rx="14" fill="#4aa3df" fill-opacity="0.08" stroke="#4aa3df" stroke-width="1"/>
+<rect x="70" y="190" width="300" height="100" rx="14" fill="#262626" stroke="#e8a23d" stroke-width="2"/>
+<rect x="70" y="340" width="300" height="120" rx="14" fill="#262626" stroke="#e8a23d" stroke-width="2"/>
+<rect x="70" y="510" width="300" height="100" rx="14" fill="#262626" stroke="#e8a23d" stroke-width="2"/>
+<rect x="70" y="670" width="300" height="100" rx="14" fill="#262626" stroke="#b48ad8" stroke-width="2"/>
+<rect x="590" y="190" width="460" height="120" rx="14" fill="#262626" stroke="#5fbf8f" stroke-width="2"/>
+<rect x="590" y="340" width="460" height="120" rx="14" fill="#262626" stroke="#5fbf8f" stroke-width="2"/>
+<rect x="590" y="630" width="460" height="120" rx="14" fill="#262626" stroke="#4aa3df" stroke-width="2"/>
+<rect x="590" y="790" width="460" height="120" rx="14" fill="#262626" stroke="#4aa3df" stroke-width="2"/>
+<rect x="1180" y="190" width="420" height="163" rx="14" fill="#262626" stroke="#c9ccd1" stroke-width="2"/>
+<text x="40" y="62.0" font-family="Helvetica, Arial, sans-serif" font-size="28" fill="#f2f2f2">ARK</text>
+<text x="40" y="93.0" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#9aa0a6">Distributed, immutable backup storage: chunks on three nodes, a catalog on Raft, locks that only grow</text>
+<text x="56" y="154.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#e8a23d">WHAT STORES IN ARK</text>
+<text x="576" y="154.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#5fbf8f">STORAGE NODES</text>
+<text x="576" y="594.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#4aa3df">METADATA</text>
+<text x="86" y="222.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">ark</text>
+<text x="86" y="250.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">put, get, ls, policy,</text>
+<text x="86" y="271.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">lock, forget, repair, gc</text>
+<text x="86" y="372.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">Haven</text>
+<text x="86" y="400.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Its control plane commits;</text>
+<text x="86" y="421.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">its agents hold only a</text>
+<text x="86" y="442.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">put-only token</text>
+<text x="86" y="542.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">Rewind</text>
+<text x="86" y="570.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">An agent's undo timeline,</text>
+<text x="86" y="591.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">kept as locked backups</text>
+<text x="86" y="702.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">Ops assistant</text>
+<text x="86" y="730.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">ark mcp: read-only tools</text>
+<text x="86" y="751.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">for an agent to explain</text>
+<text x="606" y="222.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">Chunks</text>
+<text x="606" y="250.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Named by their SHA-256, written once,</text>
+<text x="606" y="271.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">checked on every read, quarantined if</text>
+<text x="606" y="292.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">damaged, rehashed by a scrubber</text>
+<text x="606" y="372.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">Placement</text>
+<text x="606" y="400.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Rendezvous hashing: the three nodes that</text>
+<text x="606" y="421.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">score highest hold a chunk; a write needs</text>
+<text x="606" y="442.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">two, then goes down the ranking</text>
+<text x="606" y="662.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">Replicas, on Raft</text>
+<text x="606" y="690.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Three or five; what they send is signed.</text>
+<text x="606" y="711.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Members, the catalog of backups, policies</text>
+<text x="606" y="732.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">and locks that only grow, upload sessions</text>
+<text x="606" y="822.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">The leader's loops</text>
+<text x="606" y="850.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Health from signed heartbeats, repair</text>
+<text x="606" y="871.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">plans, retention, and collection in rounds:</text>
+<text x="606" y="892.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">condemn, sweep, delete</text>
+<text x="1196" y="222.0" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#f2f2f2">What holds</text>
+<text x="1196" y="250.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">No call deletes a backup before its</text>
+<text x="1196" y="271.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">lock ends, whoever makes it</text>
+<text x="1196" y="292.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Every chunk is put back on three nodes</text>
+<text x="1196" y="313.0" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#9aa0a6">Collection never takes a chunk in use</text>
+<path d="M370.0,240.0 L590.0,240.0" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="412" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#9aa0a6">PUT, GET chunks</text>
+<path d="M370.0,400.0 L474.0,400.0 L481.9,399.3 L488.4,397.1 L493.5,393.5 L497.1,388.4 L499.3,381.9 L500.0,374.0 L500.0,316.0 L500.7,308.1 L502.9,301.6 L506.5,296.5 L511.6,292.9 L518.1,290.7 L526.0,290.0 L590.0,290.0" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="412" y="385.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#9aa0a6">put-only</text>
+<path d="M370.0,560.0 L514.0,560.0 L521.9,560.7 L528.4,562.9 L533.5,566.5 L537.1,571.6 L539.3,578.1 L540.0,586.0 L540.0,665.0 L540.7,672.6 L542.8,678.9 L546.2,683.8 L551.1,687.2 L557.4,689.3 L565.0,690.0 L590.0,690.0" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="412" y="545.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#9aa0a6">sessions, commits, locks</text>
+<path d="M370.0,720.0 L590.0,720.0" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="412" y="745.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#9aa0a6">reads only</text>
+<path d="M1050.0,250.0 L1094.0,250.0 L1101.9,250.7 L1108.4,252.9 L1113.5,256.5 L1117.1,261.6 L1119.3,268.1 L1120.0,276.0 L1120.0,824.0 L1119.3,831.9 L1117.1,838.4 L1113.5,843.5 L1108.4,847.1 L1101.9,849.3 L1094.0,850.0 L1050.0,850.0" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linejoin="round" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="1130" y="533.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#9aa0a6">heartbeats; repair</text>
+<path d="M820.0,750.0 L820.0,790.0" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linejoin="round" marker-end="url(#a)" marker-start="url(#a)"/>
+</svg>

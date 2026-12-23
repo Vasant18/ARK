@@ -1,0 +1,43 @@
+@startuml components
+title ARK: the packages, and what uses what
+left to right direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam ArrowFontSize 11
+skinparam packageStyle rectangle
+
+component "ark\n(cmd/ark)" as cli
+component "arknode\n(cmd/arknode)" as arknode
+component "opsmcp\nread-only MCP" as opsmcp
+
+package "Client side" {
+  component "client\nbackup, restore,\nreads and writes" as client
+  component "chunk\nFastCDC, SHA-256" as chunk
+  component "manifest\na backup's files" as manifest
+  component "place\nrendezvous hashing" as place
+}
+package "A node" {
+  component "node\nstore, scrubber,\nHTTP API" as node
+  component "repair\nfetch, drop,\nlistings" as repair
+}
+package "Metadata" {
+  component "meta\nmembers, catalog,\nlocks, GC" as meta
+  component "raft\nelection, log,\nsnapshots" as raft
+}
+
+cli --> client
+cli --> meta : put -set, policy,\nlock, forget
+client --> chunk
+client --> manifest
+client --> place
+client --> node : chunks over HTTP
+arknode --> node
+arknode --> meta : a replica, if one
+arknode --> repair
+repair --> node : copy, drop
+meta --> raft
+node --> meta : heartbeats
+opsmcp --> meta : reads
+opsmcp --> node : reads
+@enduml
