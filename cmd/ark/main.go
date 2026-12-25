@@ -26,6 +26,7 @@ import (
 
 	"github.com/Vasant18/ark/chunk"
 	"github.com/Vasant18/ark/client"
+	"github.com/Vasant18/ark/internal/buildinfo"
 	"github.com/Vasant18/ark/manifest"
 	"github.com/Vasant18/ark/meta"
 	"github.com/Vasant18/ark/opsmcp"
@@ -57,6 +58,8 @@ const usage = `usage: ark [-meta URL,... | -nodes ID=URL,...] [-replicas R] [-wr
   mcp                    a read-only MCP server about the cluster on stdin and stdout,
                          for an assistant (wayne -mcp); it changes nothing
 
+  ark -version           print the version
+
 With metadata (-meta or ARK_META: the metadata replicas), the storage
 nodes come from it: dead ones are left out, and suspect ones are read from
 but not written to. Without it, they come from -nodes or ARK_NODES.
@@ -77,8 +80,13 @@ func main() {
 	nodes := flag.String("nodes", os.Getenv("ARK_NODES"), "the storage nodes, as id=url,..., when there is no metadata")
 	r := flag.Int("replicas", 3, "copies of each chunk")
 	w := flag.Int("writes", 2, "copies a write needs")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String("ark"))
+		return
+	}
 	if (*nodes == "" && *metaURLs == "") || flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)

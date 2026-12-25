@@ -33,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Vasant18/ark/internal/buildinfo"
 	"github.com/Vasant18/ark/meta"
 	"github.com/Vasant18/ark/node"
 	"github.com/Vasant18/ark/repair"
@@ -59,7 +60,12 @@ func main() {
 	replicas := flag.Int("replicas", 3, "copies of each chunk the metadata leader keeps, as clients write them")
 	nodeKey := flag.String("node-key", "", "this node's private key: its heartbeats are signed with it (make one with -gen-raft-key, give the public key to ark member add)")
 	gen := flag.String("gen-raft-key", "", "write a new key (a replica's or a node's) to this file, print its public key, and exit")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String("arknode"))
+		return
+	}
 	if *gen != "" {
 		priv, _, err := meta.NewRaftKey()
 		if err == nil {
