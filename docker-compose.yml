@@ -6,6 +6,10 @@
 #   docker compose run --rm ark put -set docs /source
 #
 # The demo token below is public: set ARK_TOKEN before using anything real.
+#
+# Keys: each node gets its own private keys (a Raft key and a heartbeat key)
+# in its own volume, and sees nothing of the others'. What every node and the
+# join step share, the "pub" volume, holds public keys only.
 
 x-ark: &ark
   build:
@@ -32,69 +36,78 @@ x-node: &node
     retries: 12
 
 services:
-  # Makes each node's two keys once: one for Raft, one to sign its heartbeats.
+  # Runs once and exits. Makes each node's two keys: one for Raft, one to sign
+  # its heartbeats. A node's private keys go in that node's own volume; only
+  # public keys go in the shared one.
   init:
     <<: *ark
     user: root
     entrypoint: ["sh", "-ec"]
     command:
       - |
-        cd /keys
-        [ -f env ] && exit 0
+        [ -f /pub/env ] && exit 0
         raft=""
-        : > env.tmp
+        : > /pub/env.tmp
         for i in 1 2 3; do
-          pub=$$(arknode -gen-raft-key raft$$i.key)
-          raft="$$raft$${raft:+,}$$i=$$pub"
-          echo "NODE_PUB$$i=$$(arknode -gen-raft-key node$$i.key)" >> env.tmp
+          d=/keys/n$$i
+          raftpub=$$(arknode -gen-raft-key $$d/raft.key)
+          nodepub=$$(arknode -gen-raft-key $$d/node.key)
+          raft="$$raft$${raft:+,}$$i=$$raftpub"
+          echo "NODE_PUB$$i=$$nodepub" >> /pub/env.tmp
+          chown -R 10001 $$d
+          chmod 700 $$d
         done
-        echo "RAFT_KEYS=$$raft" >> env.tmp
-        mv env.tmp env
-        chown -R 10001 /keys
+        echo "RAFT_KEYS=$$raft" >> /pub/env.tmp
+        mv /pub/env.tmp /pub/env
+        chmod 644 /pub/env
     volumes:
-      - keys:/keys
+      - node1-keys:/keys/n1
+      - node2-keys:/keys/n2
+      - node3-keys:/keys/n3
+      - pub:/pub
 
   node1:
     <<: *node
     command:
       - |
-        . /keys/env
+        . /pub/env
         exec arknode -dir /var/lib/ark/chunks -listen 0.0.0.0:7600 -id n1 -meta "$$ARK_META" \
-          -raft-id 1 -raft-key /keys/raft1.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
-          -node-key /keys/node1.key -suspect-after 3s -dead-after 10s
-    volumes: [keys:/keys:ro, node1:/var/lib/ark]
+          -raft-id 1 -raft-key /keys/raft.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
+          -node-key /keys/node.key -suspect-after 3s -dead-after 10s
+    volumes: [node1-keys:/keys:ro, pub:/pub:ro, node1:/var/lib/ark]
     ports: ["127.0.0.1:18001:7600"]
 
   node2:
     <<: *node
     command:
       - |
-        . /keys/env
+        . /pub/env
         exec arknode -dir /var/lib/ark/chunks -listen 0.0.0.0:7600 -id n2 -meta "$$ARK_META" \
-          -raft-id 2 -raft-key /keys/raft2.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
-          -node-key /keys/node2.key -suspect-after 3s -dead-after 10s
-    volumes: [keys:/keys:ro, node2:/var/lib/ark]
+          -raft-id 2 -raft-key /keys/raft.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
+          -node-key /keys/node.key -suspect-after 3s -dead-after 10s
+    volumes: [node2-keys:/keys:ro, pub:/pub:ro, node2:/var/lib/ark]
     ports: ["127.0.0.1:18002:7600"]
 
   node3:
     <<: *node
     command:
       - |
-        . /keys/env
+        . /pub/env
         exec arknode -dir /var/lib/ark/chunks -listen 0.0.0.0:7600 -id n3 -meta "$$ARK_META" \
-          -raft-id 3 -raft-key /keys/raft3.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
-          -node-key /keys/node3.key -suspect-after 3s -dead-after 10s
-    volumes: [keys:/keys:ro, node3:/var/lib/ark]
+          -raft-id 3 -raft-key /keys/raft.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
+          -node-key /keys/node.key -suspect-after 3s -dead-after 10s
+    volumes: [node3-keys:/keys:ro, pub:/pub:ro, node3:/var/lib/ark]
     ports: ["127.0.0.1:18003:7600"]
 
-  # Adds the three nodes to the cluster, each with its heartbeat key.
+  # Adds the three nodes to the cluster, each with its heartbeat public key.
+  # It needs only the public values, so it mounts only the public volume.
   join:
     <<: *ark
     restart: "no"
     entrypoint: ["sh", "-ec"]
     command:
       - |
-        . /keys/env
+        . /pub/env
         for i in 1 2 3; do
           eval "pub=\$$NODE_PUB$$i"
           until ark member add "n$$i" "http://node$$i:7600" "$$pub" >/dev/null 2>&1; do sleep 1; done
@@ -104,9 +117,10 @@ services:
       node1: {condition: service_healthy}
       node2: {condition: service_healthy}
       node3: {condition: service_healthy}
-    volumes: [keys:/keys:ro]
+    volumes: [pub:/pub:ro]
 
   # The command line: docker compose run --rm ark <command>
+  # It holds the cluster token and no keys.
   ark:
     <<: *ark
     profiles: ["tools"]
@@ -118,7 +132,10 @@ services:
       - restored:/restored
 
 volumes:
-  keys:
+  pub:
+  node1-keys:
+  node2-keys:
+  node3-keys:
   node1:
   node2:
   node3:
