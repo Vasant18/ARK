@@ -1,0 +1,36 @@
+[Unit]
+Description=ARK storage node and metadata replica
+Documentation=https://github.com/Vasant18/ARK
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ark
+Group=ark
+# ARK_TOKEN=... (at least 16 characters), mode 0600, owned by root.
+EnvironmentFile=/etc/ark/arknode.env
+# Set -id, -listen and -raft-id for this host; list every replica in -meta,
+# -raft-peers and -raft-keys. See docs/deploy.md.
+ExecStart=/usr/local/bin/arknode \
+  -dir /var/lib/ark/chunks \
+  -listen 10.0.0.11:7600 \
+  -id n1 \
+  -meta http://10.0.0.11:7600,http://10.0.0.12:7600,http://10.0.0.13:7600 \
+  -raft-id 1 \
+  -raft-key /etc/ark/raft.key \
+  -raft-dir /var/lib/ark/raft \
+  -raft-peers 1=http://10.0.0.11:7600,2=http://10.0.0.12:7600,3=http://10.0.0.13:7600 \
+  -raft-keys 1=REPLICA1_PUBLIC_KEY,2=REPLICA2_PUBLIC_KEY,3=REPLICA3_PUBLIC_KEY \
+  -node-key /etc/ark/node.key
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ark
+
+[Install]
+WantedBy=multi-user.target

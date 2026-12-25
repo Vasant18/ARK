@@ -1,0 +1,125 @@
+# Three ARK nodes on one machine, to try it. Each node stores chunks and is
+# also a metadata replica. Real protection needs the nodes on separate
+# machines or disks: see docs/deploy.md.
+#
+#   docker compose up -d --build
+#   docker compose run --rm ark put -set docs /source
+#
+# The demo token below is public: set ARK_TOKEN before using anything real.
+
+x-ark: &ark
+  build:
+    context: .
+    args:
+      VERSION: ${VERSION:-dev}
+  image: ark:demo
+  environment: &env
+    ARK_TOKEN: ${ARK_TOKEN:-demo-token-change-me-0123456789abcdef}
+    ARK_META: http://node1:7600,http://node2:7600,http://node3:7600
+    PEERS: 1=http://node1:7600,2=http://node2:7600,3=http://node3:7600
+
+x-node: &node
+  <<: *ark
+  restart: unless-stopped
+  entrypoint: ["sh", "-ec"]
+  depends_on:
+    init:
+      condition: service_completed_successfully
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null --header \"Authorization: Bearer $$ARK_TOKEN\" http://127.0.0.1:7600/v1/status"]
+    interval: 5s
+    timeout: 3s
+    retries: 12
+
+services:
+  # Makes each node's two keys once: one for Raft, one to sign its heartbeats.
+  init:
+    <<: *ark
+    user: root
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        cd /keys
+        [ -f env ] && exit 0
+        raft=""
+        : > env.tmp
+        for i in 1 2 3; do
+          pub=$$(arknode -gen-raft-key raft$$i.key)
+          raft="$$raft$${raft:+,}$$i=$$pub"
+          echo "NODE_PUB$$i=$$(arknode -gen-raft-key node$$i.key)" >> env.tmp
+        done
+        echo "RAFT_KEYS=$$raft" >> env.tmp
+        mv env.tmp env
+        chown -R 10001 /keys
+    volumes:
+      - keys:/keys
+
+  node1:
+    <<: *node
+    command:
+      - |
+        . /keys/env
+        exec arknode -dir /var/lib/ark/chunks -listen 0.0.0.0:7600 -id n1 -meta "$$ARK_META" \
+          -raft-id 1 -raft-key /keys/raft1.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
+          -node-key /keys/node1.key -suspect-after 3s -dead-after 10s
+    volumes: [keys:/keys:ro, node1:/var/lib/ark]
+    ports: ["127.0.0.1:18001:7600"]
+
+  node2:
+    <<: *node
+    command:
+      - |
+        . /keys/env
+        exec arknode -dir /var/lib/ark/chunks -listen 0.0.0.0:7600 -id n2 -meta "$$ARK_META" \
+          -raft-id 2 -raft-key /keys/raft2.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
+          -node-key /keys/node2.key -suspect-after 3s -dead-after 10s
+    volumes: [keys:/keys:ro, node2:/var/lib/ark]
+    ports: ["127.0.0.1:18002:7600"]
+
+  node3:
+    <<: *node
+    command:
+      - |
+        . /keys/env
+        exec arknode -dir /var/lib/ark/chunks -listen 0.0.0.0:7600 -id n3 -meta "$$ARK_META" \
+          -raft-id 3 -raft-key /keys/raft3.key -raft-dir /var/lib/ark/raft -raft-peers "$$PEERS" -raft-keys "$$RAFT_KEYS" \
+          -node-key /keys/node3.key -suspect-after 3s -dead-after 10s
+    volumes: [keys:/keys:ro, node3:/var/lib/ark]
+    ports: ["127.0.0.1:18003:7600"]
+
+  # Adds the three nodes to the cluster, each with its heartbeat key.
+  join:
+    <<: *ark
+    restart: "no"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        . /keys/env
+        for i in 1 2 3; do
+          eval "pub=\$$NODE_PUB$$i"
+          until ark member add "n$$i" "http://node$$i:7600" "$$pub" >/dev/null 2>&1; do sleep 1; done
+          echo "added n$$i"
+        done
+    depends_on:
+      node1: {condition: service_healthy}
+      node2: {condition: service_healthy}
+      node3: {condition: service_healthy}
+    volumes: [keys:/keys:ro]
+
+  # The command line: docker compose run --rm ark <command>
+  ark:
+    <<: *ark
+    profiles: ["tools"]
+    entrypoint: ["ark"]
+    depends_on:
+      join: {condition: service_completed_successfully}
+    volumes:
+      - ./examples/sample:/source:ro
+      - restored:/restored
+
+volumes:
+  keys:
+  node1:
+  node2:
+  node3:
+  restored:
