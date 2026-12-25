@@ -14,13 +14,14 @@ network beyond loopback.
 | `scripts/chaos.sh` | `127.0.0.1:17631` to `17635`, five nodes, three of them metadata replicas | until the script ends |
 | `scripts/gc.sh` | `127.0.0.1:17641` to `17643`, three nodes, each a metadata replica | until the script ends |
 | `scripts/ops.sh` | `127.0.0.1:17651` to `17655`, five nodes, three of them metadata replicas | until the script ends |
+| `docker compose up` (the demo) | `127.0.0.1:18001` to `18003`, one port per node; clients run inside the Compose network | until `docker compose down` |
 | `arknode` by hand | `127.0.0.1:7600` unless `-listen` says otherwise; the README's three-node example uses `7601` to `7603` | until stopped |
 
 Before a script, check its ports are free:
 
 ```
 lsof -nP -iTCP:17600 -sTCP:LISTEN
-for p in 17651 17652 17653 17654 17655 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632 17633 17634 17635 17641 17642 17643; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
+for p in 18001 18002 18003 17651 17652 17653 17654 17655 17611 17612 17613 17614 17615 17621 17622 17623 17624 17625 17631 17632 17633 17634 17635 17641 17642 17643; do lsof -nP -iTCP:$p -sTCP:LISTEN; done
 ```
 
 Every script kills its nodes and deletes its temporary directory when it
@@ -28,6 +29,20 @@ ends, pass or fail. If a script is itself killed, stop what it left with
 `pkill -f 'arknode -dir .*/tmp\.[A-Za-z0-9]*/node'`, which matches only the
 scripts' nodes, under `mktemp`'s directories, and never one started by
 hand.
+
+## The Docker demo
+
+```
+make docker          # builds the image
+docker compose up -d --build
+docker compose --progress quiet run --rm --no-deps -T ark members
+docker compose --profile tools down -v      # removes the containers and volumes
+```
+
+Check `lsof -nP -iTCP:18001-18003 -sTCP:LISTEN` is empty before and after. The three
+nodes are reached by name inside the Compose network, so the `ark` command on the host
+cannot use the published ports; run it through `docker compose run`, as above.
+`examples/check.sh` is the health check used in monitoring; run it the same way.
 
 ## Unit and integration tests
 
