@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1592" height="716" viewBox="4 20 1592 716" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect x="4" y="20" width="1592" height="716" fill="#1e1e1e"/>
+<rect x="40" y="70" width="1190" height="170" rx="2" fill="#2b2620" stroke="#e8761a" stroke-width="1.6"/>
+<rect x="40" y="56" width="84.49609375" height="28" fill="#ff8a1f"/>
+<text x="51" y="75" font-size="14" font-weight="600" fill="#1e1e1e">A backup</text>
+<rect x="40" y="300" width="1190" height="170" rx="2" fill="#2f2224" stroke="#e5484d" stroke-width="1.6"/>
+<rect x="40" y="286" width="113.2734375" height="28" fill="#e5484d"/>
+<text x="51" y="305" font-size="14" font-weight="600" fill="#fff1f1">A node is lost</text>
+<rect x="40" y="530" width="1190" height="170" rx="2" fill="#1f2b24" stroke="#35b25c" stroke-width="1.6"/>
+<rect x="40" y="516" width="82.95703125" height="28" fill="#3fbf66"/>
+<text x="51" y="535" font-size="14" font-weight="600" fill="#102016">A restore</text>
+<text x="1294" y="98" font-size="14" fill="#a3a3aa">Rules for every chunk</text>
+<rect x="1290" y="110" width="270" height="160" fill="#181818" stroke="#4a4a4e" stroke-width="1.2"/>
+<rect x="1300" y="122" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="142" font-size="13" fill="#ececec">named by its SHA-256</text>
+<rect x="1300" y="159" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="179" font-size="13" fill="#ececec">written once, never changed</text>
+<rect x="1300" y="196" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="216" font-size="13" fill="#ececec">checked on every read</text>
+<rect x="1300" y="233" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="253" font-size="13" fill="#ececec">no delete in the node API</text>
+<rect x="70" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="143.0" font-size="15" font-weight="600" fill="#ececec">Cut</text>
+<text x="84" y="167.0" font-size="12" fill="#a3a3aa">FastCDC: 256 KiB to 4 MiB</text>
+<text x="84" y="183.0" font-size="12" fill="#a3a3aa">an edit resends one chunk</text>
+<rect x="296" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="310" y="143.0" font-size="15" font-weight="600" fill="#ececec">Name</text>
+<text x="310" y="167.0" font-size="12" fill="#a3a3aa">SHA-256 of each chunk</text>
+<text x="310" y="183.0" font-size="12" fill="#a3a3aa">skip a chunk two nodes</text>
+<text x="310" y="199.0" font-size="12" fill="#a3a3aa">already hold</text>
+<rect x="522" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="536" y="143.0" font-size="15" font-weight="600" fill="#ececec">Place</text>
+<text x="536" y="167.0" font-size="12" fill="#a3a3aa">rendezvous hashing picks</text>
+<text x="536" y="183.0" font-size="12" fill="#a3a3aa">the three holders</text>
+<rect x="748" y="115" width="190" height="99" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="762" y="143.0" font-size="15" font-weight="600" fill="#ececec">Write</text>
+<text x="762" y="167.0" font-size="12" fill="#a3a3aa">to all three at once</text>
+<text x="762" y="183.0" font-size="12" fill="#a3a3aa">done when two acknowledge</text>
+<rect x="974" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="988" y="143.0" font-size="15" font-weight="600" fill="#ececec">Commit</text>
+<text x="988" y="167.0" font-size="12" fill="#a3a3aa">manifest stored as a chunk;</text>
+<text x="988" y="183.0" font-size="12" fill="#a3a3aa">catalog entry via Raft, locked</text>
+<rect x="70" y="345" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="373.0" font-size="15" font-weight="600" fill="#ececec">Heartbeats stop</text>
+<text x="84" y="397.0" font-size="12" fill="#a3a3aa">signed, one a second,</text>
+<text x="84" y="413.0" font-size="12" fill="#a3a3aa">to the metadata leader</text>
+<rect x="296" y="345" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="310" y="373.0" font-size="15" font-weight="600" fill="#ececec">Suspect</text>
+<text x="310" y="397.0" font-size="12" fill="#a3a3aa">after 5 s: reads continue,</text>
+<text x="310" y="413.0" font-size="12" fill="#a3a3aa">new writes skip the node</text>
+<rect x="522" y="345" width="190" height="99" rx="7" fill="#331f21" stroke="#e5484d" stroke-width="2"/>
+<text x="536" y="373.0" font-size="15" font-weight="600" fill="#ececec">Dead</text>
+<text x="536" y="397.0" font-size="12" fill="#a3a3aa">after 30 s of silence</text>
+<text x="536" y="413.0" font-size="12" fill="#a3a3aa">the leader plans repair</text>
+<rect x="748" y="345" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="762" y="373.0" font-size="15" font-weight="600" fill="#ececec">Find the gaps</text>
+<text x="762" y="397.0" font-size="12" fill="#a3a3aa">chunks with fewer than three</text>
+<text x="762" y="413.0" font-size="12" fill="#a3a3aa">copies, from the listings</text>
+<rect x="974" y="345" width="190" height="99" rx="7" fill="#1b2c21" stroke="#35b25c" stroke-width="2"/>
+<text x="988" y="373.0" font-size="15" font-weight="600" fill="#ececec">Copy and check</text>
+<text x="988" y="397.0" font-size="12" fill="#a3a3aa">a node pulls from a holder,</text>
+<text x="988" y="413.0" font-size="12" fill="#a3a3aa">checks the hash, keeps it</text>
+<rect x="70" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="603.0" font-size="15" font-weight="600" fill="#ececec">Pick a backup</text>
+<text x="84" y="627.0" font-size="12" fill="#a3a3aa">by id, from the catalog</text>
+<text x="84" y="643.0" font-size="12" fill="#a3a3aa">or from your own record</text>
+<rect x="296" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="310" y="603.0" font-size="15" font-weight="600" fill="#ececec">Read the manifest</text>
+<text x="310" y="627.0" font-size="12" fill="#a3a3aa">it is a chunk itself; every</text>
+<text x="310" y="643.0" font-size="12" fill="#a3a3aa">path in it is checked</text>
+<rect x="522" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="536" y="603.0" font-size="15" font-weight="600" fill="#ececec">Fetch chunks</text>
+<text x="536" y="627.0" font-size="12" fill="#a3a3aa">the first holder, in ranking</text>
+<text x="536" y="643.0" font-size="12" fill="#a3a3aa">order, that checks; 8 ahead</text>
+<rect x="748" y="575" width="190" height="99" rx="7" fill="#1b2c21" stroke="#35b25c" stroke-width="2"/>
+<text x="762" y="603.0" font-size="15" font-weight="600" fill="#ececec">Verify</text>
+<text x="762" y="627.0" font-size="12" fill="#a3a3aa">every chunk against the name</text>
+<text x="762" y="643.0" font-size="12" fill="#a3a3aa">it was asked for</text>
+<rect x="974" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="988" y="603.0" font-size="15" font-weight="600" fill="#ececec">Write</text>
+<text x="988" y="627.0" font-size="12" fill="#a3a3aa">into a new directory only,</text>
+<text x="988" y="643.0" font-size="12" fill="#a3a3aa">through a confined root</text>
+<rect x="1290" y="340" width="270" height="99" rx="7" fill="#331f21" stroke="#e5484d" stroke-width="2"/>
+<text x="1304" y="368.0" font-size="15" font-weight="600" fill="#ececec">A damaged copy</text>
+<text x="1304" y="392.0" font-size="12" fill="#a3a3aa">is never served. It is set aside,</text>
+<text x="1304" y="408.0" font-size="12" fill="#a3a3aa">the read goes to another holder</text>
+<text x="1304" y="424.0" font-size="12" fill="#a3a3aa">and repair replaces it.</text>
+<path d="M260,164.5 L296,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,164.5 L287.0,168.6 L287.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M486,164.5 L522,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,164.5 L513.0,168.6 L513.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M712,164.5 L748,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M748.0,164.5 L739.0,168.6 L739.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M938,164.5 L974,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M974.0,164.5 L965.0,168.6 L965.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M260,394.5 L296,394.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,394.5 L287.0,398.6 L287.0,390.4 Z" fill="#9a9aa0"/>
+<path d="M486,394.5 L522,394.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,394.5 L513.0,398.6 L513.0,390.4 Z" fill="#9a9aa0"/>
+<path d="M712,394.5 L748,394.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M748.0,394.5 L739.0,398.6 L739.0,390.4 Z" fill="#9a9aa0"/>
+<path d="M938,394.5 L974,394.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M974.0,394.5 L965.0,398.6 L965.0,390.4 Z" fill="#9a9aa0"/>
+<path d="M260,624.5 L296,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,624.5 L287.0,628.5 L287.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M486,624.5 L522,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,624.5 L513.0,628.5 L513.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M712,624.5 L748,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M748.0,624.5 L739.0,628.5 L739.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M938,624.5 L974,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M974.0,624.5 L965.0,628.5 L965.0,620.5 Z" fill="#9a9aa0"/>
+</svg>

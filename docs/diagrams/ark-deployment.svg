@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1562" height="639" viewBox="4 24 1562 639" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect x="4" y="24" width="1562" height="639" fill="#1e1e1e"/>
+<rect x="40" y="190" width="430" height="330" rx="2" fill="#1f262e" stroke="#3d8bd6" stroke-width="1.6"/>
+<rect x="40" y="176" width="150.65234375" height="28" fill="#4da3f0"/>
+<text x="51" y="195" font-size="14" font-weight="600" fill="#10202e">Site A: server room</text>
+<rect x="570" y="190" width="430" height="330" rx="2" fill="#2a2336" stroke="#7a5ad0" stroke-width="1.6"/>
+<rect x="570" y="176" width="177.55859375" height="28" fill="#7a5ad0"/>
+<text x="581" y="195" font-size="14" font-weight="600" fill="#f4f0ff">Site B: second building</text>
+<rect x="1100" y="190" width="430" height="330" rx="2" fill="#1f2b24" stroke="#35b25c" stroke-width="1.6"/>
+<rect x="1100" y="176" width="116.12890625" height="28" fill="#3fbf66"/>
+<text x="1111" y="195" font-size="14" font-weight="600" fill="#102016">Site C: off site</text>
+<rect x="70" y="60" width="1460" height="67" rx="7" fill="#1a2c2c" stroke="#22a6a6" stroke-width="2"/>
+<text x="84" y="88.0" font-size="15" font-weight="600" fill="#ececec">Backup clients and monitoring</text>
+<text x="84" y="112.0" font-size="12" fill="#a3a3aa">ark put from cron or a timer, check.sh every minute; ARK_META names the three metadata replicas</text>
+<rect x="70" y="245" width="370" height="83" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="84" y="273.0" font-size="15" font-weight="600" fill="#ececec">arknode n1</text>
+<text x="84" y="297.0" font-size="12" fill="#a3a3aa">chunks and metadata replica 1</text>
+<text x="84" y="313.0" font-size="12" fill="#a3a3aa">-listen 10.0.0.11:7600  -id n1</text>
+<rect x="70" y="390" width="175" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="418.0" font-size="15" font-weight="600" fill="#ececec">Data disk</text>
+<text x="84" y="442.0" font-size="12" fill="#a3a3aa">/var/lib/ark/chunks</text>
+<text x="84" y="458.0" font-size="12" fill="#a3a3aa">the disk you replace</text>
+<rect x="265" y="390" width="175" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="279" y="418.0" font-size="15" font-weight="600" fill="#ececec">System disk</text>
+<text x="279" y="442.0" font-size="12" fill="#a3a3aa">raft log and keys</text>
+<text x="279" y="458.0" font-size="12" fill="#a3a3aa">mirrored; back up keys</text>
+<rect x="600" y="245" width="370" height="83" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="614" y="273.0" font-size="15" font-weight="600" fill="#ececec">arknode n2</text>
+<text x="614" y="297.0" font-size="12" fill="#a3a3aa">chunks and metadata replica 2</text>
+<text x="614" y="313.0" font-size="12" fill="#a3a3aa">-listen 10.0.0.12:7600  -id n2</text>
+<rect x="600" y="390" width="175" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="614" y="418.0" font-size="15" font-weight="600" fill="#ececec">Data disk</text>
+<text x="614" y="442.0" font-size="12" fill="#a3a3aa">/var/lib/ark/chunks</text>
+<text x="614" y="458.0" font-size="12" fill="#a3a3aa">the disk you replace</text>
+<rect x="795" y="390" width="175" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="809" y="418.0" font-size="15" font-weight="600" fill="#ececec">System disk</text>
+<text x="809" y="442.0" font-size="12" fill="#a3a3aa">raft log and keys</text>
+<text x="809" y="458.0" font-size="12" fill="#a3a3aa">mirrored; back up keys</text>
+<rect x="1130" y="245" width="370" height="83" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="1144" y="273.0" font-size="15" font-weight="600" fill="#ececec">arknode n3</text>
+<text x="1144" y="297.0" font-size="12" fill="#a3a3aa">chunks and metadata replica 3</text>
+<text x="1144" y="313.0" font-size="12" fill="#a3a3aa">-listen 10.0.0.13:7600  -id n3</text>
+<rect x="1130" y="390" width="175" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1144" y="418.0" font-size="15" font-weight="600" fill="#ececec">Data disk</text>
+<text x="1144" y="442.0" font-size="12" fill="#a3a3aa">/var/lib/ark/chunks</text>
+<text x="1144" y="458.0" font-size="12" fill="#a3a3aa">the disk you replace</text>
+<rect x="1325" y="390" width="175" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1339" y="418.0" font-size="15" font-weight="600" fill="#ececec">System disk</text>
+<text x="1339" y="442.0" font-size="12" fill="#a3a3aa">raft log and keys</text>
+<text x="1339" y="458.0" font-size="12" fill="#a3a3aa">mirrored; back up keys</text>
+<rect x="40" y="560" width="1490" height="67" rx="7" fill="#331f21" stroke="#e5484d" stroke-width="2"/>
+<text x="54" y="588.0" font-size="15" font-weight="600" fill="#ececec">The links between nodes and clients are not encrypted</text>
+<text x="54" y="612.0" font-size="12" fill="#a3a3aa">Plain HTTP with a bearer token: run ARK on a private network, inside a VPN or behind a TLS proxy, and never expose port 7600 to the internet.</text>
+<path d="M157.505,328 L157.505,390" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M157.5,390.0 L153.5,381.0 L161.6,381.0 Z" fill="#9a9aa0"/>
+<path d="M352.31,328 L352.31,390" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M352.3,390.0 L348.3,381.0 L356.4,381.0 Z" fill="#9a9aa0"/>
+<path d="M347.5,127 L347.5,245" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M347.5,245.0 L343.4,236.0 L351.6,236.0 Z" fill="#9a9aa0"/>
+<path d="M687.505,328 L687.505,390" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M687.5,390.0 L683.5,381.0 L691.6,381.0 Z" fill="#9a9aa0"/>
+<path d="M882.31,328 L882.31,390" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M882.3,390.0 L878.3,381.0 L886.4,381.0 Z" fill="#9a9aa0"/>
+<path d="M877.5000000000001,127 L877.5000000000001,245" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M877.5,245.0 L873.5,236.0 L881.6,236.0 Z" fill="#9a9aa0"/>
+<path d="M1217.505,328 L1217.505,390" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1217.5,390.0 L1213.5,381.0 L1221.6,381.0 Z" fill="#9a9aa0"/>
+<path d="M1412.31,328 L1412.31,390" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1412.3,390.0 L1408.3,381.0 L1416.4,381.0 Z" fill="#9a9aa0"/>
+<path d="M1407.5,127 L1407.5,245" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1407.5,245.0 L1403.5,236.0 L1411.5,236.0 Z" fill="#9a9aa0"/>
+<path d="M440,286.5 L600,286.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-dasharray="7 5" stroke-linejoin="round"/>
+<path d="M600.0,286.5 L591.0,290.6 L591.0,282.4 Z" fill="#9a9aa0"/>
+<path d="M440.0,286.5 L449.0,282.4 L449.0,290.6 Z" fill="#9a9aa0"/>
+<path d="M970,286.5 L1130,286.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-dasharray="7 5" stroke-linejoin="round"/>
+<path d="M1130.0,286.5 L1121.0,290.6 L1121.0,282.4 Z" fill="#9a9aa0"/>
+<path d="M970.0,286.5 L979.0,282.4 L979.0,290.6 Z" fill="#9a9aa0"/>
+<rect x="789.4277343750001" y="152.4" width="176.14453125" height="20" fill="#1e1e1e"/>
+<text x="877.5000000000001" y="166.9" font-size="12" text-anchor="middle" fill="#dcdcdf">three copies, two acknowledge</text>
+<rect x="473.3046875" y="276.5" width="93.390625" height="20" fill="#1e1e1e"/>
+<text x="520.0" y="291.0" font-size="12" text-anchor="middle" fill="#dcdcdf">private network</text>
+<rect x="1013.640625" y="276.5" width="72.71875" height="20" fill="#1e1e1e"/>
+<text x="1050.0" y="291.0" font-size="12" text-anchor="middle" fill="#dcdcdf">VPN tunnel</text>
+</svg>

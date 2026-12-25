@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1592" height="539" viewBox="4 20 1592 539" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect x="4" y="20" width="1592" height="539" fill="#1e1e1e"/>
+<rect x="40" y="70" width="960" height="400" rx="2" fill="#1f262e" stroke="#3d8bd6" stroke-width="1.6"/>
+<rect x="40" y="56" width="119.73046875" height="28" fill="#4da3f0"/>
+<text x="51" y="75" font-size="14" font-weight="600" fill="#10202e">A backup&#x27;s life</text>
+<text x="1064" y="98" font-size="14" fill="#a3a3aa">Refused while a backup is locked, whoever asks</text>
+<rect x="1060" y="110" width="500" height="160" fill="#181818" stroke="#4a4a4e" stroke-width="1.2"/>
+<rect x="1070" y="122" width="480" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1082" y="142" font-size="13" fill="#ececec">forgetting it (409: locked until ...)</text>
+<rect x="1070" y="159" width="480" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1082" y="179" font-size="13" fill="#ececec">shortening its lock (the longer one stays)</text>
+<rect x="1070" y="196" width="480" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1082" y="216" font-size="13" fill="#ececec">weakening the set&#x27;s lock policy</text>
+<rect x="1070" y="233" width="480" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1082" y="253" font-size="13" fill="#ececec">deleting a chunk (the node API has no delete)</text>
+<rect x="70" y="130" width="200" height="83" rx="7" fill="#1b2c21" stroke="#35b25c" stroke-width="2"/>
+<text x="84" y="158.0" font-size="15" font-weight="600" fill="#ececec">Committed and locked</text>
+<text x="84" y="182.0" font-size="12" fill="#a3a3aa">locked until commit plus the</text>
+<text x="84" y="198.0" font-size="12" fill="#a3a3aa">set&#x27;s lock, say 30 days</text>
+<rect x="420" y="130" width="200" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="434" y="158.0" font-size="15" font-weight="600" fill="#ececec">Lock ended</text>
+<text x="434" y="182.0" font-size="12" fill="#a3a3aa">only now can it be forgotten</text>
+<text x="434" y="198.0" font-size="12" fill="#a3a3aa">by retention or by an operator</text>
+<rect x="770" y="130" width="200" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="784" y="158.0" font-size="15" font-weight="600" fill="#ececec">Forgotten</text>
+<text x="784" y="182.0" font-size="12" fill="#a3a3aa">gone from the catalog;</text>
+<text x="784" y="198.0" font-size="12" fill="#a3a3aa">its chunks may be unused</text>
+<rect x="770" y="330" width="200" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="784" y="358.0" font-size="15" font-weight="600" fill="#ececec">Condemned</text>
+<text x="784" y="382.0" font-size="12" fill="#a3a3aa">chunks no backup uses,</text>
+<text x="784" y="398.0" font-size="12" fill="#a3a3aa">as the nodes list them</text>
+<rect x="420" y="330" width="200" height="83" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="434" y="358.0" font-size="15" font-weight="600" fill="#ececec">Swept</text>
+<text x="434" y="382.0" font-size="12" fill="#a3a3aa">still unused after the grace,</text>
+<text x="434" y="398.0" font-size="12" fill="#a3a3aa">as of the catalog just read</text>
+<rect x="70" y="330" width="200" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="358.0" font-size="15" font-weight="600" fill="#ececec">Deleted</text>
+<text x="84" y="382.0" font-size="12" fill="#a3a3aa">each node is told in its</text>
+<text x="84" y="398.0" font-size="12" fill="#a3a3aa">heartbeat answer to drop it</text>
+<rect x="1060" y="330" width="500" height="83" rx="7" fill="#331f21" stroke="#e5484d" stroke-width="2"/>
+<text x="1074" y="358.0" font-size="15" font-weight="600" fill="#ececec">Locks protect data, not space</text>
+<text x="1074" y="382.0" font-size="12" fill="#a3a3aa">A stolen token cannot delete a locked backup, but it can lock</text>
+<text x="1074" y="398.0" font-size="12" fill="#a3a3aa">storage for up to 100 years.</text>
+<rect x="1060" y="440" width="500" height="83" rx="7" fill="#1a2c2c" stroke="#22a6a6" stroke-width="2"/>
+<text x="1074" y="468.0" font-size="15" font-weight="600" fill="#ececec">An upload in progress is safe</text>
+<text x="1074" y="492.0" font-size="12" fill="#a3a3aa">A commit that overlapped a sweep is refused; the client</text>
+<text x="1074" y="508.0" font-size="12" fill="#a3a3aa">sends again, only what the sweep took.</text>
+<path d="M270,171.5 L420,171.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M420.0,171.5 L411.0,175.6 L411.0,167.4 Z" fill="#9a9aa0"/>
+<path d="M620,171.5 L770,171.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M770.0,171.5 L761.0,175.6 L761.0,167.4 Z" fill="#9a9aa0"/>
+<path d="M870.0,213 L870.0,330" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M870.0,330.0 L866.0,321.0 L874.0,321.0 Z" fill="#9a9aa0"/>
+<path d="M770,371.5 L620,371.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M620.0,371.5 L629.0,367.4 L629.0,375.6 Z" fill="#9a9aa0"/>
+<path d="M420,371.5 L270,371.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M270.0,371.5 L279.0,367.4 L279.0,375.6 Z" fill="#9a9aa0"/>
+<rect x="294.962890625" y="161.5" width="100.07421875" height="20" fill="#1f262e"/>
+<text x="345.0" y="176.0" font-size="12" text-anchor="middle" fill="#dcdcdf">the lock runs out</text>
+<rect x="644.29296875" y="161.5" width="101.4140625" height="20" fill="#1f262e"/>
+<text x="695.0" y="176.0" font-size="12" text-anchor="middle" fill="#dcdcdf">retention drops it</text>
+<rect x="819.296875" y="261.5" width="101.40625" height="20" fill="#1f262e"/>
+<text x="870.0" y="276.0" font-size="12" text-anchor="middle" fill="#dcdcdf">collection, hourly</text>
+<rect x="636.94921875" y="361.5" width="116.1015625" height="20" fill="#1f262e"/>
+<text x="695.0" y="376.0" font-size="12" text-anchor="middle" fill="#dcdcdf">after the 24 h grace</text>
+<rect x="290.97265625" y="361.5" width="108.0546875" height="20" fill="#1f262e"/>
+<text x="345.0" y="376.0" font-size="12" text-anchor="middle" fill="#dcdcdf">if no commit since</text>
+</svg>
