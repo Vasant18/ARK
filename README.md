@@ -131,6 +131,21 @@ back something up, `docker compose start node3`, and watch `ark repair`. Tear ev
 down with `docker compose --profile tools down -v`. The demo token is public; set
 `ARK_TOKEN` before using anything real.
 
+Each node holds only its own two private keys, one for Raft and one for its heartbeats.
+Another node's keys are not mounted in it, so a compromised node cannot sign as a neighbour.
+Check from inside a node:
+
+```sh
+docker compose exec node1 sh -c "find / -name '*.key' -not -path '/proc/*' 2>/dev/null | sort"
+```
+```
+/keys/node.key
+/keys/raft.key
+```
+
+The same command on `node2` and `node3` prints their own two files, and the step that adds
+the nodes (`join`) mounts only the public keys.
+
 ## How it works
 
 ![A backup, a lost node and a restore](docs/diagrams/ark-flows.png)

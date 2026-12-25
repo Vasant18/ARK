@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1
+
+- The demo no longer shares every node's private keys with every node: each node gets
+  only its own Raft and heartbeat keys, in its own volume, and the nodes and the join
+  step share a volume that holds public keys only.
+
 ## v0.1.0
 
 First public release.

@@ -177,7 +177,9 @@ does not need cleanup jobs.
   its timeline here (`rewind -ark ...`). Give their agents put-only tokens. See
   their documentation.
 - **A one-host demo.** `docker compose up -d --build` starts three nodes on one
-  machine. See the README. Not a backup.
+  machine. See the README. Not a backup. Each node gets only its own private keys;
+  on real hosts the same rule applies, because each node makes its keys on itself and
+  only the public keys travel (step 2 above).
 
 ## Before you rely on it
 

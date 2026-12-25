@@ -39,7 +39,13 @@ docker compose --progress quiet run --rm --no-deps -T ark members
 docker compose --profile tools down -v      # removes the containers and volumes
 ```
 
-Check `lsof -nP -iTCP:18001-18003 -sTCP:LISTEN` is empty before and after. The three
+Check `lsof -nP -iTCP:18001-18003 -sTCP:LISTEN` is empty before and after.
+
+Keys in the demo: a one-shot `init` service makes each node's two private keys (`raft.key`
+and `node.key`) in that node's own volume (`node1-keys`, `node2-keys`, `node3-keys`),
+mounted read-only into that node only. The public keys every node and the `join` step
+need are in a separate `pub` volume. Inside a node, `find / -name '*.key'` finds exactly
+its own two files. The three
 nodes are reached by name inside the Compose network, so the `ark` command on the host
 cannot use the published ports; run it through `docker compose run`, as above.
 `examples/check.sh` is the health check used in monitoring; run it the same way.
